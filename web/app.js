@@ -4732,6 +4732,18 @@
       renderAll();
       initColumnResizers();
       startCooldownTicker();
+      // Optional URL query deep-link (?tab=colors / ?subview=rules / ?subview=stages)
+      const params = new URLSearchParams(window.location.search);
+      const qTab = params.get("tab");
+      if (qTab) {
+        const tabBtn = document.querySelector(`.nav-tab[data-tab="${qTab}"]`);
+        if (tabBtn) tabBtn.click();
+      }
+      const qSub = params.get("subview");
+      if (qSub) {
+        const subBtn = document.querySelector(`.seg-btn[data-subview="${qSub}"]`);
+        if (subBtn) subBtn.click();
+      }
     } catch (err) {
       showToast(`Bootstrap error: ${err.message}`, "error");
     }
