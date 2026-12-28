@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="KaKa Filter Logo">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2a161c"/>
+      <stop offset="50%" stop-color="#14131a"/>
+      <stop offset="100%" stop-color="#0b0c12"/>
+    </linearGradient>
+    <linearGradient id="goldBorder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffe794"/>
+      <stop offset="45%" stop-color="#e5b84b"/>
+      <stop offset="100%" stop-color="#9e6d1c"/>
+    </linearGradient>
+    <linearGradient id="goldLetter" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fff4c4"/>
+      <stop offset="55%" stop-color="#f0c14b"/>
+      <stop offset="100%" stop-color="#c48a1e"/>
+    </linearGradient>
+    <radialGradient id="crimsonGlow" cx="50%" cy="46%" r="52%">
+      <stop offset="0%" stop-color="#dc143c" stop-opacity="0.34"/>
+      <stop offset="60%" stop-color="#7c1224" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Outer Rounded Obsidian Shield -->
+  <rect x="14" y="14" width="228" height="228" rx="46" fill="url(#bgGrad)" stroke="url(#goldBorder)" stroke-width="8"/>
+  <!-- Inner Decorative Filigree Frame -->
+  <rect x="28" y="28" width="200" height="200" rx="34" fill="none" stroke="#e5b84b" stroke-opacity="0.28" stroke-width="2"/>
+  <!-- Subtle Crimson Ambient Glow -->
+  <circle cx="128" cy="122" r="88" fill="url(#crimsonGlow)"/>
+
+  <!-- Top Loot-Beam Diamond Accent -->
+  <polygon points="128,38 140,52 128,66 116,52" fill="#ef4444" stroke="#ffe794" stroke-width="2.5" filter="url(#softGlow)"/>
+  <line x1="128" y1="66" x2="128" y2="82" stroke="#ffe794" stroke-opacity="0.45" stroke-width="2"/>
+
+  <!-- Bold Stylized Emblem 'K' + Subtle Filter Funnel Cut -->
+  <g filter="url(#softGlow)">
+    <!-- Vertical Pillar -->
+    <path d="M74 84 H98 V186 H74 Z" rx="4" fill="url(#goldLetter)"/>
+    <!-- Upper Diagonal Wing -->
+    <path d="M98 134 L154 84 H184 L122 138 Z" fill="url(#goldLetter)"/>
+    <!-- Lower Diagonal Wing -->
+    <path d="M116 132 L186 186 H154 L98 140 Z" fill="url(#goldLetter)"/>
+  </g>
+
+  <!-- Bottom Star / Divine Spark Accent -->
+  <polygon points="128,200 131.5,208 140,209 133.5,214.5 135.2,222.5 128,218.2 120.8,222.5 122.5,214.5 116,209 124.5,208" fill="#ffe794"/>
+</svg>

@@ -1,0 +1,29 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local runtime & temporary files
+data/server.pid
+data/server.log
+data/rate_limit.json
+data/discovery_log.json
+data/config.json
+data/price_cache.json
+data/*.tmp
+output/
+*.filter.tmp
+
+# Bundled zero-install runtime & EXE build outputs (included in releases, excluded from git source repo)
+runtime/
+dist/
+build_exe_tmp/
+*.spec
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

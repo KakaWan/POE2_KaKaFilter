@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>卡卡过滤 · KaKa Filter</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar: 3 Tabs | Rate | Season | Unit | Reset | Update | 中文/EN -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-sigil">卡</div>
+          <span class="brand-name" data-i18n="appTitle">卡卡过滤</span>
+        </div>
+
+        <nav class="nav-tabs" role="tablist">
+          <button class="nav-tab active" data-tab="workbench" type="button" data-i18n="navWorkbench" data-i18n-title="tipNavWorkbench">过滤配置</button>
+          <button class="nav-tab" data-tab="colors" type="button" data-i18n="navColors" data-i18n-title="tipNavColors">价格分档</button>
+          <button class="nav-tab" data-tab="settings" type="button" data-i18n="navSettings" data-i18n-title="tipNavSettings">设置</button>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <div class="rate-pill" id="headerRatePill" data-i18n-title="tipRatePill">—</div>
+        <select id="globalLeagueSelect" class="select" style="height:30px;max-width:165px;" data-i18n-title="tipSeasonSelect"></select>
+        <select id="globalUnitSelect" class="select" style="height:30px;" data-i18n-title="tipUnitSelect"></select>
+        <button id="btnResetAll" class="btn btn-danger-text" type="button" data-i18n="btnResetAll" data-i18n-title="tipResetAll">重置</button>
+        <button id="btnUpdatePrices" class="btn btn-primary" type="button" data-i18n-title="tipUpdatePrices">
+          <span id="btnUpdatePricesText" data-i18n="btnUpdatePrices">更新物价并生成</span>
+        </button>
+        <button id="btnStopServer" class="btn btn-ghost" type="button" data-i18n="btnStopServer" data-i18n-title="tipStopServer">停止服务</button>
+        <button id="btnGuide" class="btn btn-ghost" type="button" data-i18n="btnGuide" data-i18n-title="tipGuide">使用教程</button>
+        <div class="lang-switch" role="group" data-i18n-title="tipLangSwitch">
+          <button type="button" class="lang-opt" data-lang="zh">中文</button>
+          <button type="button" class="lang-opt" data-lang="en">EN</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="stoppedBanner" class="stopped-banner hidden" data-i18n="stoppedBannerText">
+      服务已停止 — 当前为只读浏览模式，禁止修改与更新（不影响游戏游玩），如需编辑请重新运行启动脚本。
+    </div>
+
+    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+    <main class="main-content">
+      <!-- TAB 1: Unified Market, Tablets & Filter Rules Workbench -->
+      <section id="panel-workbench" class="tab-panel active">
+        <div id="workbenchInner" class="workbench-inner">
+        <div class="workspace-bar">
+          <div class="segmented" role="tablist">
+            <button class="seg-btn active" data-subview="market" type="button" data-i18n-title="tipSubMarket">
+              <span data-i18n="subMarket">通货与材料</span>
+              <span class="seg-count" id="countMarket">0</span>
+            </button>
+            <button class="seg-btn" data-subview="tablets" type="button" data-i18n-title="tipSubTablets">
+              <span data-i18n="subTablets">碑牌与词缀</span>
+              <span class="seg-count" id="countTablets">0</span>
+            </button>
+            <button class="seg-btn" data-subview="rules" type="button" data-i18n-title="tipSubRules">
+              <span data-i18n="subRules">装备与基础规则</span>
+              <span class="seg-count" id="countRules">0</span>
+            </button>
+            <button class="seg-btn" data-subview="stages" type="button" data-i18n-title="tipSubStages">
+              <span data-i18n="subStages">阶段过滤门槛</span>
+              <span class="seg-count" id="countStages">5</span>
+            </button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div id="discoveryBadges" class="discovery-badges"></div>
+            <div class="count-label" id="workbenchMeta">—</div>
+          </div>
+        </div>
+
+        <!-- Subview 1A: Market Prices -->
+        <div id="subview-market" class="subview active">
+          <div class="toolbar">
+            <input id="marketSearch" class="input search-input" type="search" data-i18n-placeholder="marketSearchPlaceholder" data-i18n-title="tipMarketSearch" placeholder="搜索物品..." />
+            <select id="marketSourceFilter" class="select" data-i18n-title="tipSourceFilter"></select>
+            <select id="marketCategoryFilter" class="select" data-i18n-title="tipCategoryFilter"></select>
+            <select id="marketTierFilter" class="select" data-i18n-title="tipTierFilter"></select>
+            <select id="marketOverrideFilter" class="select" data-i18n-title="tipOverrideFilter"></select>
+            <div class="toolbar-right">
+              <span class="count-label" id="marketFilterMeta"></span>
+              <button id="btnRefreshMarketPrices" class="btn btn-sm btn-create js-refresh-prices" type="button" data-i18n="btnRefreshPrices" data-i18n-title="tipRefreshPrices">刷新价格</button>
+            </div>
+          </div>
+          <div id="marketBulkBar" class="bulk-bar hidden">
+            <span class="bulk-count" id="marketBulkCount">已选 0 项</span>
+            <span class="bulk-sep"></span>
+            <label class="bulk-label" data-i18n="bulkOverrideLabel">批量过滤控制：</label>
+            <select id="bulkMarketMode" class="select select-sm" data-i18n-title="tipItemOverride"></select>
+            <span id="bulkMarketTierWrap" class="hidden"><select id="bulkMarketTier" class="select select-sm" data-i18n-title="tipTierFilter"></select></span>
+            <button id="btnBulkMarketApply" class="btn btn-sm btn-primary" type="button" data-i18n="btnBulkApply" data-i18n-title="tipBulkOverrideApply">应用</button>
+            <button id="btnBulkMarketClear" class="btn btn-sm btn-ghost" type="button" data-i18n="btnBulkClear" data-i18n-title="tipBulkClear">取消勾选</button>
+          </div>
+          <div class="table-scrollbox">
+            <table class="data-table resizable-table">
+              <thead>
+                <tr>
+                  <th class="col-chk" style="width: 36px;"><input type="checkbox" id="chkAllMarket" class="bulk-chk" data-i18n-title="tipSelectAllVisible" /></th>
+                  <th class="col-idx" style="width: 48px;" data-i18n="colIndex">序号</th>
+                  <th style="width: 245px;" data-i18n="colItem">物品</th>
+                  <th style="width: 130px;" data-i18n="colCategory" data-i18n-title="tipCategoryFilter">分类</th>
+                  <th style="width: 175px;" data-i18n="colLivePrice" data-i18n-title="tipColLivePrice">参考价</th>
+                  <th style="width: 95px;" data-i18n="colStatus" data-i18n-title="tipColStatus">状态</th>
+                  <th style="width: 220px;" data-i18n="colAutoTier" data-i18n-title="tipColAutoTier">档位</th>
+                  <th style="width: 270px;" data-i18n="colItemOverride" data-i18n-title="tipItemOverride">过滤控制</th>
+                </tr>
+              </thead>
+              <tbody id="marketTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Subview 1B: Tablets & Affixes -->
+        <div id="subview-tablets" class="subview">
+          <div class="toolbar">
+            <input id="tabletSearch" class="input search-input" type="search" data-i18n-placeholder="tabletSearchPlaceholder" data-i18n-title="tipTabletSearch" placeholder="搜索碑牌或词缀..." />
+            <select id="tabletKindFilter" class="select" data-i18n-title="tipTabletKindFilter"></select>
+            <select id="tabletRarityFilter" class="select" data-i18n-title="tipTabletRarityFilter"></select>
+            <select id="tabletOverrideFilter" class="select" data-i18n-title="tipOverrideFilter"></select>
+            <div class="toolbar-right">
+              <span class="count-label" id="tabletFilterMeta"></span>
+              <button id="btnRefreshTabletPrices" class="btn btn-sm btn-create js-refresh-prices" type="button" data-i18n="btnRefreshPrices" data-i18n-title="tipRefreshPrices">刷新价格</button>
+            </div>
+          </div>
+          <div id="tabletsBulkBar" class="bulk-bar hidden">
+            <span class="bulk-count" id="tabletsBulkCount">已选 0 项</span>
+            <span class="bulk-sep"></span>
+            <label class="bulk-label" data-i18n="bulkOverrideLabel">批量过滤控制：</label>
+            <select id="bulkTabletMode" class="select select-sm" data-i18n-title="tipItemOverride"></select>
+            <span id="bulkTabletTierWrap" class="hidden"><select id="bulkTabletTier" class="select select-sm" data-i18n-title="tipTierFilter"></select></span>
+            <button id="btnBulkTabletApply" class="btn btn-sm btn-primary" type="button" data-i18n="btnBulkApply" data-i18n-title="tipBulkOverrideApply">应用</button>
+            <button id="btnBulkTabletClear" class="btn btn-sm btn-ghost" type="button" data-i18n="btnBulkClear" data-i18n-title="tipBulkClear">取消勾选</button>
+          </div>
+          <div class="table-scrollbox">
+            <table class="data-table resizable-table">
+              <thead>
+                <tr>
+                  <th class="col-chk" style="width: 36px;"><input type="checkbox" id="chkAllTablets" class="bulk-chk" data-i18n-title="tipSelectAllVisible" /></th>
+                  <th class="col-idx" style="width: 48px;" data-i18n="colIndex">序号</th>
+                  <th style="width: 110px;" data-i18n="colTabletKind" data-i18n-title="tipTabletKindFilter">类型</th>
+                  <th style="width: 310px;" data-i18n="colTabletName">名称 / 词缀</th>
+                  <th style="width: 135px;" data-i18n="colTabletBase">底材</th>
+                  <th style="width: 165px;" data-i18n="colLivePrice" data-i18n-title="tipColLivePrice">参考价</th>
+                  <th style="width: 205px;" data-i18n="colAutoTier" data-i18n-title="tipColAutoTier">档位</th>
+                  <th style="width: 255px;" data-i18n="colItemOverride" data-i18n-title="tipItemOverride">过滤控制</th>
+                </tr>
+              </thead>
+              <tbody id="tabletsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Subview 1C: Editable Filter Rules Table -->
+        <div id="subview-rules" class="subview">
+          <div class="toolbar">
+            <input id="ruleSearch" class="input search-input" type="search" data-i18n-placeholder="ruleSearchPlaceholder" data-i18n-title="tipRuleSearch" placeholder="搜索规则..." />
+            <select id="ruleSectionFilter" class="select" data-i18n-title="tipRuleSectionFilter"></select>
+            <select id="ruleModeFilter" class="select" data-i18n-title="tipRuleModeFilter"></select>
+            <div class="toolbar-right">
+              <span class="count-label" id="ruleFilterMeta"></span>
+              <span class="priority-hint-pill" data-i18n="rulePriorityInlineHint" data-i18n-title="tipRulePriority">序号越靠上越优先</span>
+              <input type="file" id="filterFileInput" accept=".filter,.txt" hidden />
+              <button id="btnSyncBaseItems" class="btn btn-sm" type="button" data-i18n="btnSyncBaseItems" data-i18n-title="tipSyncBaseItems">同步物品库</button>
+              <button id="btnImportFilter" class="btn btn-sm" type="button" data-i18n="btnImportFilter" data-i18n-title="tipImportFilter">导入 .filter</button>
+              <button id="btnAddRule" class="btn btn-sm btn-create" type="button" data-i18n="btnAddRule" data-i18n-title="tipAddRule">新增规则</button>
+            </div>
+          </div>
+          <div id="rulesBulkBar" class="bulk-bar hidden">
+            <span class="bulk-count" id="rulesBulkCount">已选 0 项</span>
+            <span class="bulk-sep"></span>
+            <div class="bulk-group">
+              <select id="bulkRuleMode" class="select select-sm" data-i18n-title="tipRuleMode"></select>
+              <button id="btnBulkRuleMode" class="btn btn-sm btn-primary" type="button" data-i18n="btnBulkApplyMode" data-i18n-title="tipBulkRuleMode">改联动</button>
+            </div>
+            <span class="bulk-sep"></span>
+            <div class="bulk-group">
+              <select id="bulkRuleStage" class="select select-sm" data-i18n-title="tipStageToggles"></select>
+              <select id="bulkRuleStageAct" class="select select-sm"></select>
+              <button id="btnBulkRuleStage" class="btn btn-sm" type="button" data-i18n="btnBulkApplyStage" data-i18n-title="tipBulkRuleStage">改阶段</button>
+            </div>
+            <span class="bulk-sep"></span>
+            <div class="bulk-group">
+              <select id="bulkRulePreset" class="select select-sm"></select>
+              <button id="btnBulkRulePreset" class="btn btn-sm" type="button" data-i18n="btnBulkApplyPreset" data-i18n-title="tipBulkRulePreset">改配色</button>
+            </div>
+            <span class="bulk-sep"></span>
+            <div class="bulk-group">
+              <input id="bulkRuleFontSize" class="input" style="width:60px;height:28px;text-align:center;" type="number" min="0" max="100" step="1" data-i18n-placeholder="phBulkFont" data-i18n-title="tipFontSize" placeholder="字号" />
+              <button id="btnBulkRuleFont" class="btn btn-sm" type="button" data-i18n="btnBulkApplyFont" data-i18n-title="tipBulkRuleFont">改字号</button>
+            </div>
+            <span class="bulk-sep"></span>
+            <div class="bulk-group">
+              <select id="bulkRuleSound" class="select select-sm" style="max-width:155px;"></select>
+              <button id="btnBulkRuleSound" class="btn btn-sm" type="button" data-i18n="btnBulkApplySound" data-i18n-title="tipBulkRuleSound">改音效</button>
+            </div>
+            <span class="bulk-sep"></span>
+            <button id="btnBulkRuleIcon" class="btn btn-sm" type="button" data-i18n="btnBulkApplyIcon" data-i18n-title="tipBulkRuleIcon">改图标</button>
+            <span class="bulk-sep"></span>
+            <button id="btnBulkRuleDelete" class="btn btn-sm btn-danger-text" type="button" data-i18n="btnBulkDelete" data-i18n-title="tipBulkRuleDelete">批量删除</button>
+            <button id="btnBulkRuleClear" class="btn btn-sm btn-ghost" type="button" data-i18n="btnBulkClear" data-i18n-title="tipBulkClear">取消勾选</button>
+          </div>
+          <div class="table-scrollbox">
+            <table class="data-table resizable-table">
+              <thead>
+                <tr>
+                  <th class="col-chk" style="width: 36px;"><input type="checkbox" id="chkAllRules" class="bulk-chk" data-i18n-title="tipSelectAllVisible" /></th>
+                  <th class="col-idx" style="width: 48px;" data-i18n="colIndex">序号</th>
+                  <th style="width: 110px;" data-i18n="colSection" data-i18n-title="tipRuleSectionFilter">分类</th>
+                  <th style="width: 175px;" data-i18n="colRuleName">规则名称</th>
+                  <th style="width: 145px;" data-i18n="colPriceMode" data-i18n-title="tipRuleMode">联动模式</th>
+                  <th style="width: 180px;" data-i18n="colStageToggles" data-i18n-title="tipStageToggles">阶段</th>
+                  <th style="width: 210px;" data-i18n="colMatchCond" data-i18n-title="tipColMatchCond">条件</th>
+                  <th style="width: 390px;" data-i18n="colStyleQuick" data-i18n-title="tipColStyleQuick">样式与音效</th>
+                  <th style="width: 56px;text-align:center;" data-i18n="colOps" data-i18n-title="tipColOps">操作</th>
+                </tr>
+              </thead>
+              <tbody id="rulesTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Subview 1D: Dynamic Filter Stages & Cutoffs (up to 10) -->
+        <div id="subview-stages" class="subview">
+          <div class="panel-scrollbox">
+            <div class="settings-layout">
+              <div class="settings-section">
+                <div class="settings-section-head">
+                  <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
+                    <h3 data-i18n="settingsStagesTitle" data-i18n-title="tipStagesTitle">过滤阶段与门槛</h3>
+                    <span id="stagesLimitHint"></span>
+                  </div>
+                  <button id="btnAddStage" class="btn btn-sm btn-create" type="button" data-i18n="btnAddStage" data-i18n-title="tipAddStage">新建阶段</button>
+                </div>
+                <div id="stagesList" class="stage-rows"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: Colors & Price Tiers -->
+      <section id="panel-colors" class="tab-panel">
+        <div class="colors-inner">
+        <div class="workspace-bar">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div class="count-label" id="tiersCountMeta"></div>
+            <span class="count-label" style="color:var(--text-muted);" data-i18n="tiersScopeHint">仅负责样式与音效；各阶段显示/隐藏统一在「过滤门槛」设置</span>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button id="btnAddTier" class="btn btn-sm btn-create" type="button" data-i18n="btnAddTier" data-i18n-title="tipAddTier">新增档位</button>
+            <button id="btnResetTiers" class="btn btn-sm btn-danger-text" type="button" data-i18n="btnResetTiers" data-i18n-title="tipResetTiers">恢复默认配色</button>
+          </div>
+        </div>
+        <div class="panel-scrollbox">
+          <div id="tiersList" class="tiers-list"></div>
+        </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: Output Location & Settings -->
+      <section id="panel-settings" class="tab-panel">
+        <div class="panel-scrollbox">
+          <div class="settings-layout">
+            <!-- Output Location -->
+            <div class="settings-section">
+              <div class="settings-section-head">
+                <h3 data-i18n="settingsOutputTitle" data-i18n-title="tipOutputTitle">输出位置</h3>
+                <span id="soundStatusHint"></span>
+              </div>
+              <div class="path-row">
+                <input id="outputDirInput" class="input" style="flex:1;min-width:280px;" type="text" data-i18n-title="tipOutputInput" />
+              </div>
+              <div class="resolved-line" id="resolvedOutputHint"></div>
+              <div class="path-presets" id="quickDirs"></div>
+            </div>
+
+            <!-- Update & Sound Sync Settings -->
+            <div class="settings-section">
+              <div class="settings-section-head">
+                <h3 data-i18n="settingsSoundSyncTitle">更新与语音同步</h3>
+              </div>
+              <label class="settings-check-row" data-i18n-title="tipReplaceSoundsOnUpdate">
+                <input id="chkSettingsReplaceSounds" type="checkbox" />
+                <span data-i18n="lblReplaceSoundsOnUpdate">更新物价并生成时，覆盖替换目标目录中的已有语音文件</span>
+              </label>
+              <div class="resolved-line" id="soundSyncModeHint"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <div class="footer-group">
+        <span class="footer-label" data-i18n="footerSourcesLabel">数据来源：</span>
+        <a class="footer-link" href="https://poecurrency.top/" target="_blank" rel="noopener noreferrer" data-i18n-title="tipSrcPoecurrency">
+          <span data-i18n="footerSrcCn">poecurrency.top</span><span class="footer-ext">↗</span>
+        </a>
+        <span class="footer-sep">·</span>
+        <a class="footer-link" href="http://125.122.32.215:2083/" target="_blank" rel="noopener noreferrer" data-i18n-title="tipSrcTablets">
+          <span data-i18n="footerSrcTablets">POE2 碑牌市集</span><span class="footer-ext">↗</span>
+        </a>
+        <span class="footer-sep">·</span>
+        <a class="footer-link" href="https://poe.ninja/poe2/economy" target="_blank" rel="noopener noreferrer" data-i18n-title="tipSrcNinja">
+          <span data-i18n="footerSrcNinja">poe.ninja</span><span class="footer-ext">↗</span>
+        </a>
+        <span class="footer-sep">·</span>
+        <a class="footer-link" href="https://poe.game.qq.com/trade2/" target="_blank" rel="noopener noreferrer" data-i18n-title="tipSrcTradeCn">
+          <span data-i18n="footerSrcTradeCn">官方 Trade2</span><span class="footer-ext">↗</span>
+        </a>
+        <span class="footer-sep">·</span>
+        <a class="footer-link" href="https://github.com/repoe-fork/repoe" target="_blank" rel="noopener noreferrer" data-i18n-title="tipSrcRepoe">
+          <span>RePoE2 (MIT)</span><span class="footer-ext">↗</span>
+        </a>
+      </div>
+      <div class="footer-group footer-license-group">
+        <span class="footer-notice" data-i18n="footerLicenseNotice">本项目开源免费，严禁商业使用、收费分发、未经授权的转载搬运和重新打包发布</span>
+        <span class="footer-sep">·</span>
+        <button id="btnLicense" class="footer-license-btn" type="button" data-i18n="btnViewLicense" data-i18n-title="tipViewLicense">完整声明 / LICENSE</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Floating Row Action Menu (for Rules table three-dot button) -->
+  <div id="ruleRowMenu" class="row-action-menu hidden">
+    <button type="button" class="row-menu-item" id="ruleMenuMove" data-i18n="menuMoveRule" data-i18n-title="tipMenuMoveRule">移位</button>
+    <button type="button" class="row-menu-item" id="ruleMenuReset" data-i18n="menuResetRule" data-i18n-title="tipMenuResetRule">重置</button>
+    <button type="button" class="row-menu-item danger" id="ruleMenuDelete" data-i18n="btnDelete" data-i18n-title="tipMenuDeleteRule">删除</button>
+  </div>
+
+  <!-- Modal: Move Rule Position -->
+  <div id="moveRuleModal" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-sm">
+      <div class="modal-header">
+        <h3 id="moveRuleModalTitle" data-i18n="modalMoveRuleTitle">调整规则位置</h3>
+        <button id="moveRuleModalClose" class="btn btn-sm btn-ghost" type="button" data-i18n="btnClose">关闭</button>
+      </div>
+      <div class="modal-body" id="moveRuleModalBody">
+        <div class="move-current-info" id="moveRuleCurrentInfo"></div>
+        <div class="move-mode-tabs" role="tablist">
+          <button type="button" class="move-mode-btn active" data-move-mode="to" data-i18n="moveModeTo">移到指定位</button>
+          <button type="button" class="move-mode-btn" data-move-mode="up" data-i18n="moveModeUp">上移 X 位</button>
+          <button type="button" class="move-mode-btn" data-move-mode="down" data-i18n="moveModeDown">下移 X 位</button>
+        </div>
+        <div class="cond-num-row">
+          <div class="cond-num-label" id="moveRuleInputLabel" data-i18n="lblMoveTargetPos">目标序号</div>
+          <input id="moveRuleInput" class="input" style="width:110px;text-align:center;" type="number" step="1" value="1" />
+        </div>
+        <div class="move-preview-line" id="moveRulePreview"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="moveRuleCancel" class="btn" type="button" data-i18n="btnCancel">取消</button>
+        <button id="moveRuleOk" class="btn btn-primary" type="button" data-i18n="btnConfirm">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Unified Rule Condition Builder (AND / OR Mixed Conditions) -->
+  <div id="ruleModal" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-cond-builder">
+      <div class="modal-header">
+        <h3 id="ruleModalTitle" data-i18n="modalEditCondTitle">编辑匹配条件</h3>
+        <button id="ruleModalClose" class="btn btn-sm btn-ghost" type="button" data-i18n="btnClose">关闭</button>
+      </div>
+      <div class="modal-body" id="ruleModalBody"></div>
+      <div class="modal-footer">
+        <button id="ruleModalCancel" class="btn" type="button" data-i18n="btnCancel">取消</button>
+        <button id="ruleModalSave" class="btn btn-primary" type="button" data-i18n="btnConfirm">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Minimap Icon Visual Picker -->
+  <div id="minimapModal" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-minimap">
+      <div class="modal-header">
+        <h3 id="minimapModalTitle" data-i18n="modalMinimapTitle">小地图掉落标识设置</h3>
+        <button id="minimapModalClose" class="btn btn-sm btn-ghost" type="button" data-i18n="btnClose">关闭</button>
+      </div>
+      <div class="modal-body" id="minimapModalBody">
+        <div class="minimap-preview-stage">
+          <div class="minimap-radar-box" id="minimapPreviewCanvas"></div>
+          <div class="minimap-preview-meta">
+            <div class="minimap-preview-label" id="minimapPreviewLabel"></div>
+            <code class="minimap-preview-code" id="minimapPreviewCode"></code>
+          </div>
+        </div>
+        <div class="minimap-section">
+          <div class="minimap-section-label" data-i18n="lblMinimapSize">图标尺寸</div>
+          <div class="minimap-size-grid" id="minimapSizeGrid"></div>
+        </div>
+        <div class="minimap-section" id="minimapColorSection">
+          <div class="minimap-section-label" data-i18n="lblMinimapColor">图标颜色</div>
+          <div class="minimap-color-grid" id="minimapColorGrid"></div>
+        </div>
+        <div class="minimap-section" id="minimapShapeSection">
+          <div class="minimap-section-label" data-i18n="lblMinimapShape">图标图案</div>
+          <div class="minimap-shape-grid" id="minimapShapeGrid"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="minimapModalCancel" class="btn" type="button" data-i18n="btnCancel">取消</button>
+        <button id="minimapModalSave" class="btn btn-primary" type="button" data-i18n="btnConfirm">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Create New Custom Stage -->
+  <div id="newStageModal" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-sm">
+      <div class="modal-header">
+        <h3 data-i18n="modalNewStageTitle">新建过滤阶段</h3>
+        <button id="newStageModalClose" class="btn btn-sm btn-ghost" type="button" data-i18n="btnClose">关闭</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="ctrl">
+          <label data-i18n="lblNewStageName">阶段名称</label>
+          <input id="newStageNameInput" class="input" type="text" maxlength="24" data-i18n-placeholder="phNewStageName" placeholder="例如：攻坚 / 高阶打宝 / 刷碑牌" />
+        </div>
+        <div class="ctrl">
+          <label data-i18n="lblNewStageShort">规则表按钮简称（1~2字，留空自动取首字）</label>
+          <input id="newStageShortInput" class="input" style="width:120px;" type="text" maxlength="2" data-i18n-placeholder="phNewStageShort" placeholder="例如：攻" />
+        </div>
+        <div class="ctrl">
+          <label data-i18n="lblNewStageTemplate">初始规则模板（复制该阶段的全部规则开关与门槛）</label>
+          <select id="newStageTemplateSelect" class="select"></select>
+        </div>
+        <div class="ctrl">
+          <label data-i18n="lblNewStageCutoff">初始价格过滤门槛</label>
+          <div class="inline-pair">
+            <input id="newStageMinPrice" class="input" style="width:90px;" type="number" step="0.1" min="0" value="0" />
+            <select id="newStageMinUnit" class="select" style="width:110px;"></select>
+            <label class="checkbox-label" style="margin-left:6px;">
+              <input id="newStageHideBelow" type="checkbox" />
+              <span data-i18n="lblHideBelow">低于隐藏</span>
+            </label>
+          </div>
+        </div>
+        <div class="resolved-line" id="newStageFilenamePreview" style="margin-top:0;"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="newStageCancel" class="btn" type="button" data-i18n="btnCancel">取消</button>
+        <button id="newStageOk" class="btn btn-primary" type="button" data-i18n="btnConfirmCreateStage">创建阶段</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Update Prices & Generate Confirmation -->
+  <div id="updateConfirmModal" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-sm">
+      <div class="modal-header">
+        <h3 data-i18n="modalUpdateConfirmTitle">确认更新物价并生成过滤文件</h3>
+        <button id="updateConfirmClose" class="btn btn-sm btn-ghost" type="button" data-i18n="btnClose">关闭</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <div style="color:var(--text-secondary);line-height:1.6;" data-i18n="modalUpdateConfirmDesc">将拉取最新国服行情并重新生成全部已启用阶段的过滤文件（你的自定义规则、配色与单品锁定均会保留）。</div>
+        <div class="resolved-line" id="updateConfirmOutputLine" style="margin-top:0;"></div>
+        <label class="settings-check-row update-confirm-check" data-i18n-title="tipReplaceSoundsOnUpdate">
+          <input id="chkConfirmReplaceSounds" type="checkbox" />
+          <span data-i18n="lblReplaceSoundsOnUpdate">更新物价并生成时，覆盖替换目标目录中的已有语音文件</span>
+        </label>
+        <div class="resolved-line" id="updateConfirmSoundHint" style="margin-top:0;font-size:11.5px;"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="updateConfirmCancel" class="btn" type="button" data-i18n="btnCancel">取消</button>
+        <button id="updateConfirmOk" class="btn btn-primary" type="button" data-i18n="btnConfirmUpdate">确认更新并生成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Two-Step Confirmation Dialog -->
+  <div id="confirmModal" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-sm">
+      <div class="modal-header">
+        <h3 id="confirmModalTitle" data-i18n="confirmTitle">确认操作</h3>
+      </div>
+      <div class="modal-body">
+        <div id="confirmModalBody" style="color:var(--text-secondary);line-height:1.6;"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="confirmModalCancel" class="btn" type="button" data-i18n="btnCancel">取消</button>
+        <button id="confirmModalOk" class="btn btn-danger-text" type="button" data-i18n="btnConfirmDelete">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Plain-Language User Guide & Combo Tips -->
+  <div id="guideModal" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-wide guide-dialog">
+      <div class="modal-header">
+        <h3 data-i18n="guideModalTitle">使用教程与搭配说明</h3>
+        <button id="guideModalClose" class="btn btn-sm btn-ghost" type="button" data-i18n="btnClose">关闭</button>
+      </div>
+      <div class="guide-tabs" role="tablist">
+        <button class="guide-tab active" data-guide-tab="start" type="button" data-i18n="guideTabStart">快速上手</button>
+        <button class="guide-tab" data-guide-tab="combos" type="button" data-i18n="guideTabCombos">实用搭配教程</button>
+        <button class="guide-tab" data-guide-tab="faq" type="button" data-i18n="guideTabFaq">常见问题</button>
+      </div>
+      <div class="modal-body guide-body" id="guideModalBody"></div>
+      <div class="modal-footer">
+        <button id="guideModalOk" class="btn btn-primary" type="button" data-i18n="btnGotIt">明白了</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Open-Source Declaration & Full LICENSE -->
+  <div id="licenseModal" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-wide guide-dialog">
+      <div class="modal-header">
+        <h3 data-i18n="licenseModalTitle">开源与版权声明 (LICENSE)</h3>
+        <button id="licenseModalClose" class="btn btn-sm btn-ghost" type="button" data-i18n="btnClose">关闭</button>
+      </div>
+      <div class="modal-body license-body">
+        <div class="license-callout">
+          <p data-i18n="licenseSummaryLine1">本项目开源免费，严格禁止商业使用、收费分发、未经授权的转载搬运和重新打包发布。</p>
+          <p data-i18n="licenseSummaryLine2">本项目按“现状”提供，不提供任何明示或暗示的担保。使用、修改、分发或运行本项目所产生的一切后果由使用者自行承担，项目作者不承担任何责任。</p>
+          <p data-i18n="licenseSummaryLine3">如需商业使用、转载、重新打包发布或在公开平台分发修改版，请先取得项目作者的明确书面授权。</p>
+        </div>
+        <div class="license-full-label" data-i18n="licenseFullLabel">完整 LICENSE 许可文件原文</div>
+        <pre id="licenseFullText" class="code-preview license-pre"></pre>
+      </div>
+      <div class="modal-footer">
+        <button id="licenseCopyBtn" class="btn" type="button" data-i18n="btnCopy">复制</button>
+        <button id="licenseModalOk" class="btn btn-primary" type="button" data-i18n="btnClose">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Filter Code Preview -->
+  <div id="previewModal" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-wide">
+      <div class="modal-header">
+        <h3 id="previewModalTitle">Preview</h3>
+        <button id="previewModalClose" class="btn btn-sm btn-ghost" type="button" data-i18n="btnClose">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div id="previewStats" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+        <pre id="previewCode" class="code-preview"></pre>
+      </div>
+      <div class="modal-footer">
+        <button id="previewCopyBtn" class="btn" type="button" data-i18n="btnCopy">复制</button>
+        <button id="previewCloseBtn" class="btn btn-primary" type="button" data-i18n="btnClose">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <audio id="soundPlayer" preload="none"></audio>
+
+  <script src="/i18n.js"></script>
+  <script src="/searchable_select.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
