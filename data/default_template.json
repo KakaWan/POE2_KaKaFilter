@@ -117,7 +117,7 @@
       "order": 3,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -302,7 +302,7 @@
       "order": 8,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -376,7 +376,7 @@
       "order": 10,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -561,7 +561,7 @@
       "order": 15,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -641,7 +641,7 @@
       "order": 17,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -715,7 +715,7 @@
       "order": 19,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -737,9 +737,9 @@
       ],
       "base_type_exact": false,
       "extra_conditions": [],
-      "text_color": "186 194 206",
-      "border_color": "86 94 108",
-      "background_color": "24 28 34 215",
+      "text_color": "255 244 214",
+      "border_color": "224 182 96",
+      "background_color": "56 44 28 242",
       "font_size": 44,
       "minimap_size": "",
       "minimap_color": "",
@@ -752,7 +752,7 @@
       "order": 20,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -826,7 +826,7 @@
       "order": 22,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -848,9 +848,9 @@
       ],
       "base_type_exact": false,
       "extra_conditions": [],
-      "text_color": "186 194 206",
-      "border_color": "86 94 108",
-      "background_color": "24 28 34 215",
+      "text_color": "255 244 214",
+      "border_color": "224 182 96",
+      "background_color": "56 44 28 242",
       "font_size": 44,
       "minimap_size": "",
       "minimap_color": "",
@@ -900,7 +900,7 @@
       "order": 24,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -937,7 +937,7 @@
       "order": 25,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -959,9 +959,9 @@
       ],
       "base_type_exact": false,
       "extra_conditions": [],
-      "text_color": "186 194 206",
-      "border_color": "86 94 108",
-      "background_color": "24 28 34 215",
+      "text_color": "255 244 214",
+      "border_color": "224 182 96",
+      "background_color": "56 44 28 242",
       "font_size": 44,
       "minimap_size": "",
       "minimap_color": "",
@@ -1200,7 +1200,7 @@
       "order": 32,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1222,9 +1222,9 @@
       ],
       "base_type_exact": false,
       "extra_conditions": [],
-      "text_color": "186 194 206",
-      "border_color": "86 94 108",
-      "background_color": "24 28 34 215",
+      "text_color": "255 244 214",
+      "border_color": "224 182 96",
+      "background_color": "56 44 28 242",
       "font_size": 44,
       "minimap_size": "",
       "minimap_color": "",
@@ -1237,7 +1237,7 @@
       "order": 33,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1274,7 +1274,7 @@
       "order": 34,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1311,7 +1311,7 @@
       "order": 35,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1348,7 +1348,7 @@
       "order": 36,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1385,7 +1385,7 @@
       "order": 37,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1422,7 +1422,7 @@
       "order": 38,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1459,7 +1459,7 @@
       "order": 39,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1496,7 +1496,7 @@
       "order": 40,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1573,7 +1573,7 @@
       "order": 42,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1610,7 +1610,7 @@
       "order": 43,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1647,7 +1647,7 @@
       "order": 44,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1684,7 +1684,7 @@
       "order": 45,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1721,7 +1721,7 @@
       "order": 46,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1758,7 +1758,7 @@
       "order": 47,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1795,7 +1795,7 @@
       "order": 48,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1832,7 +1832,7 @@
       "order": 49,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1869,7 +1869,7 @@
       "order": 50,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1906,7 +1906,7 @@
       "order": 51,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -1943,7 +1943,7 @@
       "order": 52,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -3279,7 +3279,7 @@
       "order": 80,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -3353,7 +3353,7 @@
       "order": 82,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -4589,9 +4589,9 @@
       ],
       "base_type_exact": false,
       "extra_conditions": [],
-      "text_color": "186 194 206",
-      "border_color": "86 94 108",
-      "background_color": "24 28 34 215",
+      "text_color": "255 244 214",
+      "border_color": "224 182 96",
+      "background_color": "56 44 28 242",
       "font_size": 44,
       "minimap_size": "",
       "minimap_color": "",
@@ -5120,7 +5120,7 @@
       "order": 121,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -5269,7 +5269,7 @@
       "order": 125,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -5307,7 +5307,7 @@
       "order": 126,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -5348,7 +5348,7 @@
       "order": 127,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -5431,7 +5431,7 @@
       "order": 129,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -5619,9 +5619,9 @@
       "base_types": [],
       "base_type_exact": false,
       "extra_conditions": [],
-      "text_color": "186 194 206",
-      "border_color": "86 94 108",
-      "background_color": "24 28 34 215",
+      "text_color": "255 244 214",
+      "border_color": "224 182 96",
+      "background_color": "56 44 28 242",
       "font_size": 44,
       "minimap_size": "",
       "minimap_color": "",
@@ -6414,7 +6414,7 @@
       "order": 152,
       "is_market_linked": true,
       "has_special_conditions": false,
-      "price_mode": "auto",
+      "price_mode": "stage_default",
       "stage_actions": {
         "campaign": "Show",
         "endgame": "Show",
@@ -8714,7 +8714,7 @@
         "Identified True",
         "Corrupted False",
         "Rarity Magic Rare",
-        "HasExplicitMod >= 1 \"Countess'\" Marchioness' \"of the Sorcerer\" \"of the Overseer\" \"of Battle\" \"of the Sharpshooter\" \"of the Despot\" \"of the Taskmaster\""
+        "HasExplicitMod >= 1 \"Countess'\" \"Marchioness'\" \"of the Sorcerer\" \"of the Overseer\" \"of Battle\" \"of the Sharpshooter\" \"of the Despot\" \"of the Taskmaster\""
       ],
       "text_color": "238 255 130",
       "border_color": "154 228 66",

@@ -77,7 +77,7 @@ Backend uses **Python 3.10+ standard library only** (zero third-party runtime pa
    | **`build\build.bat`** (requires `pip install pyinstaller`) | Build standalone `dist\卡卡过滤.exe` and `dist\一键更新卡卡过滤.exe`. |
 3. **Run Tests**:
    ```powershell
-   python -m unittest discover -s tests -v
+   python -m unittest discover -s build/tests -v
    ```
 
 ---
@@ -102,5 +102,6 @@ Supported formats: `.mp3` (recommended), `.wav`, `.ogg` (1–3s crisp clips reco
 ## 📜 License
 
 See [LICENSE](./LICENSE) for full terms:
-- Free & source-available for personal use; **strictly non-commercial, no paid distribution, no unauthorized reposting or repackaging**.
-- Provided "AS IS" without warranty of any kind; prior explicit written authorization from the author is required for commercial use, redistribution, or public distribution of modified versions.
+- Free & source-available: free to use, modify, share, and redistribute (original or modified) for **non-commercial, non-profit purposes**, provided attribution and this `LICENSE` file are preserved.
+- **Strictly non-commercial**: any commercial use, resale, paid packaging, or monetization requires prior explicit written authorization from the author.
+- Provided "AS IS" without warranty of any kind; all consequences arising from use, modification, or distribution are borne solely by the user.

@@ -92,10 +92,18 @@
           <div id="marketBulkBar" class="bulk-bar hidden">
             <span class="bulk-count" id="marketBulkCount">已选 0 项</span>
             <span class="bulk-sep"></span>
-            <label class="bulk-label" data-i18n="bulkOverrideLabel">批量过滤控制：</label>
-            <select id="bulkMarketMode" class="select select-sm" data-i18n-title="tipItemOverride"></select>
-            <span id="bulkMarketTierWrap" class="hidden"><select id="bulkMarketTier" class="select select-sm" data-i18n-title="tipTierFilter"></select></span>
-            <button id="btnBulkMarketApply" class="btn btn-sm btn-primary" type="button" data-i18n="btnBulkApply" data-i18n-title="tipBulkOverrideApply">应用</button>
+            <div class="bulk-group">
+              <label class="bulk-label" data-i18n="bulkOverrideLabel">批量过滤控制：</label>
+              <select id="bulkMarketMode" class="select select-sm" data-i18n-title="tipItemOverride"></select>
+              <span id="bulkMarketTierWrap" class="hidden"><select id="bulkMarketTier" class="select select-sm" data-i18n-title="tipTierFilter"></select></span>
+              <button id="btnBulkMarketApply" class="btn btn-sm btn-primary" type="button" data-i18n="btnBulkApply" data-i18n-title="tipBulkOverrideApply">应用</button>
+            </div>
+            <span class="bulk-sep"></span>
+            <div class="bulk-group">
+              <select id="bulkMarketSound" class="select select-sm" style="max-width:170px;" data-i18n-title="tipBulkMarketSound"></select>
+              <button id="btnBulkMarketSound" class="btn btn-sm" type="button" data-i18n="btnBulkApplySound" data-i18n-title="tipBulkMarketSound">改音效</button>
+              <button id="btnBulkMarketMinimap" class="btn btn-sm" type="button" data-i18n="btnBulkApplyIcon" data-i18n-title="tipBulkMarketMinimap">改图标</button>
+            </div>
             <button id="btnBulkMarketClear" class="btn btn-sm btn-ghost" type="button" data-i18n="btnBulkClear" data-i18n-title="tipBulkClear">取消勾选</button>
           </div>
           <div class="table-scrollbox">
@@ -104,12 +112,12 @@
                 <tr>
                   <th class="col-chk" style="width: 36px;"><input type="checkbox" id="chkAllMarket" class="bulk-chk" data-i18n-title="tipSelectAllVisible" /></th>
                   <th class="col-idx" style="width: 48px;" data-i18n="colIndex">序号</th>
-                  <th style="width: 245px;" data-i18n="colItem">物品</th>
-                  <th style="width: 130px;" data-i18n="colCategory" data-i18n-title="tipCategoryFilter">分类</th>
-                  <th style="width: 175px;" data-i18n="colLivePrice" data-i18n-title="tipColLivePrice">参考价</th>
-                  <th style="width: 95px;" data-i18n="colStatus" data-i18n-title="tipColStatus">状态</th>
-                  <th style="width: 220px;" data-i18n="colAutoTier" data-i18n-title="tipColAutoTier">档位</th>
-                  <th style="width: 270px;" data-i18n="colItemOverride" data-i18n-title="tipItemOverride">过滤控制</th>
+                  <th style="width: 240px;" data-i18n="colItem">物品</th>
+                  <th style="width: 115px;" data-i18n="colCategory" data-i18n-title="tipCategoryFilter">分类</th>
+                  <th style="width: 155px;" data-i18n="colLivePrice" data-i18n-title="tipColLivePrice">参考价</th>
+                  <th style="width: 195px;" data-i18n="colAutoTier" data-i18n-title="tipColAutoTier">档位</th>
+                  <th style="width: 265px;" data-i18n="colMarketSoundMinimap" data-i18n-title="tipColMarketSoundMinimap">语音与小地图</th>
+                  <th style="width: 240px;" data-i18n="colItemOverride" data-i18n-title="tipItemOverride">过滤控制</th>
                 </tr>
               </thead>
               <tbody id="marketTableBody"></tbody>
@@ -322,7 +330,7 @@
         </a>
       </div>
       <div class="footer-group footer-license-group">
-        <span class="footer-notice" data-i18n="footerLicenseNotice">本项目开源免费，严禁商业使用、收费分发、未经授权的转载搬运和重新打包发布</span>
+        <span class="footer-notice" data-i18n="footerLicenseNotice">本项目开源免费，允许非盈利分享与分发，严禁任何形式的商业使用与盈利</span>
         <span class="footer-sep">·</span>
         <button id="btnLicense" class="footer-license-btn" type="button" data-i18n="btnViewLicense" data-i18n-title="tipViewLicense">完整声明 / LICENSE</button>
       </div>
@@ -407,6 +415,7 @@
         </div>
       </div>
       <div class="modal-footer">
+        <button id="minimapModalResetInherit" class="btn btn-ghost hidden" style="margin-right:auto;" type="button" data-i18n="btnMinimapInherit">恢复跟随档位</button>
         <button id="minimapModalCancel" class="btn" type="button" data-i18n="btnCancel">取消</button>
         <button id="minimapModalSave" class="btn btn-primary" type="button" data-i18n="btnConfirm">确定</button>
       </div>
@@ -520,9 +529,9 @@
       </div>
       <div class="modal-body license-body">
         <div class="license-callout">
-          <p data-i18n="licenseSummaryLine1">本项目开源免费，严格禁止商业使用、收费分发、未经授权的转载搬运和重新打包发布。</p>
+          <p data-i18n="licenseSummaryLine1">本项目开源免费，允许非盈利使用、修改、分享与分发（须保持免费并保留原作者署名与本许可文件），严格禁止任何形式的商业使用、售卖或变相盈利。</p>
           <p data-i18n="licenseSummaryLine2">本项目按“现状”提供，不提供任何明示或暗示的担保。使用、修改、分发或运行本项目所产生的一切后果由使用者自行承担，项目作者不承担任何责任。</p>
-          <p data-i18n="licenseSummaryLine3">如需商业使用、转载、重新打包发布或在公开平台分发修改版，请先取得项目作者的明确书面授权。</p>
+          <p data-i18n="licenseSummaryLine3">如需将本项目用于任何商业或盈利用途，请先取得项目作者的明确书面授权。</p>
         </div>
         <div class="license-full-label" data-i18n="licenseFullLabel">完整 LICENSE 许可文件原文</div>
         <pre id="licenseFullText" class="code-preview license-pre"></pre>

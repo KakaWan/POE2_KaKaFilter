@@ -133,6 +133,8 @@
     rateLimit: { allowed: true, remaining_seconds: 0 },
     dropdowns: null,
     soundFiles: [],
+    categoryDefaultSounds: {},
+    valueTieredVoiceCategories: new Set(),
     detectedDirs: [],
     resolvedOutputDir: "",
     baseItemsCatalog: { classes: [], items: [] },
@@ -300,6 +302,8 @@
       "#chkSettingsReplaceSounds",
       "[data-item-mode]",
       "[data-item-tier]",
+      "[data-market-sound]",
+      "[data-market-minimap]",
       "[data-promote-item]",
       "[data-ack-new]",
       "[data-tablet-mode]",
@@ -499,6 +503,324 @@
     return units
       .map((u) => `<option value="${u}" ${u === eff ? "selected" : ""}>${escapeHtml(formatUnitLabel(u))}</option>`)
       .join("");
+  }
+
+  const AUDIO_EXT_ORDER = [".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".wma"];
+  const GENERIC_TIER_SOUND_STEMS = new Set([
+    "有价值物品",
+    "高价值物品",
+    "超高价值物品",
+    "有掉落哦",
+    "有你想要的东西",
+    "请更新过滤器",
+  ]);
+  const ITEM_LEVEL_SUFFIX_RE = /\s*[\(（][^\)）]+[\)）]\s*$/;
+
+  function normalizeSoundName(raw) {
+    const cleaned = String(raw || "").replace(/\\/g, "/").trim();
+    return cleaned.includes("/") ? cleaned.slice(cleaned.lastIndexOf("/") + 1).trim() : cleaned;
+  }
+
+  function matchExactSoundByStem(targetName) {
+    const cleaned = normalizeSoundName(targetName);
+    const files = state.soundFiles || [];
+    if (!cleaned || !files.length) return "";
+    if (files.includes(cleaned)) return cleaned;
+    const dot = cleaned.lastIndexOf(".");
+    const stem = (dot > 0 ? cleaned.slice(0, dot) : cleaned).toLowerCase();
+    if (!stem) return "";
+    const candidates = {};
+    for (const avail of files) {
+      const aDot = avail.lastIndexOf(".");
+      if (aDot <= 0) continue;
+      const aStem = avail.slice(0, aDot).toLowerCase();
+      const aExt = avail.slice(aDot).toLowerCase();
+      if (aStem === stem) candidates[aExt] = avail;
+    }
+    for (const ext of AUDIO_EXT_ORDER) {
+      if (candidates[ext]) return candidates[ext];
+    }
+    const vals = Object.values(candidates).sort();
+    return vals[0] || "";
+  }
+
+  function matchSoundForItemName(itemName, allowSubstring = false) {
+    const name = String(itemName || "").trim();
+    const files = state.soundFiles || [];
+    if (!name || !files.length) return "";
+    const exact = matchExactSoundByStem(name);
+    if (exact) return exact;
+    const stripped = name.replace(ITEM_LEVEL_SUFFIX_RE, "").trim();
+    if (stripped && stripped !== name) {
+      const exactStripped = matchExactSoundByStem(stripped);
+      if (exactStripped) return exactStripped;
+    }
+    if (!allowSubstring) return "";
+
+    const nameLower = name.toLowerCase();
+    const stemBest = new Map();
+    const sortedFiles = [...files].sort();
+    for (const ext of AUDIO_EXT_ORDER) {
+      for (const avail of sortedFiles) {
+        const aDot = avail.lastIndexOf(".");
+        if (aDot <= 0) continue;
+        if (avail.slice(aDot).toLowerCase() === ext) {
+          const st = avail.slice(0, aDot).toLowerCase();
+          if (!stemBest.has(st)) stemBest.set(st, avail);
+        }
+      }
+    }
+    for (const avail of sortedFiles) {
+      const aDot = avail.lastIndexOf(".");
+      if (aDot > 0) {
+        const st = avail.slice(0, aDot).toLowerCase();
+        if (!stemBest.has(st)) stemBest.set(st, avail);
+      }
+    }
+    let bestStem = "";
+    let bestFile = "";
+    for (const [stemLower, fname] of stemBest.entries()) {
+      const origStem = fname.slice(0, fname.lastIndexOf("."));
+      if (origStem.length < 3 || GENERIC_TIER_SOUND_STEMS.has(origStem)) continue;
+      if (nameLower.includes(stemLower) && origStem.length > bestStem.length) {
+        bestStem = origStem;
+        bestFile = fname;
+      }
+    }
+    return bestFile;
+  }
+
+  function buildBaseSoundMap() {
+    const soundMap = {};
+    for (const r of (state.config && state.config.rules) || []) {
+      const sf = normalizeSoundName(r.sound_file || "");
+      if (!sf) continue;
+      const bts = r.base_types || [];
+      if (bts.length === 1) {
+        soundMap[bts[0]] = sf;
+      } else {
+        for (const bt of bts) {
+          if (!soundMap[bt]) soundMap[bt] = sf;
+        }
+      }
+    }
+    return soundMap;
+  }
+
+  function resolveEffectiveMarketTier(item, ov, sortedTiers) {
+    const autoTier = resolveItemTier(item);
+    if (ov && (ov.mode === "fixed_show" || ov.mode === "pin_tier") && ov.tier_id) {
+      const pinned = sortedTiers.find((tr) => tr.id === ov.tier_id);
+      if (pinned) return pinned;
+    }
+    return autoTier || sortedTiers[sortedTiers.length - 1] || null;
+  }
+
+  function buildBaseSoundPatterns() {
+    const patterns = [];
+    for (const r of state.config.rules || []) {
+      if (r.base_type_exact) continue;
+      const sf = normalizeSoundName(r.sound_file || "");
+      if (!sf) continue;
+      const classes = (r.classes || []).map((c) => String(c || "").trim().toLowerCase()).filter(Boolean);
+      for (const bt of r.base_types || []) {
+        if (typeof bt === "string" && (bt.endsWith(" ") || bt.startsWith(" "))) {
+          patterns.push({ pat: bt, classes, sf });
+        }
+      }
+    }
+    return patterns;
+  }
+
+  function inferItemClassForSound(item) {
+    const cat = String((item && item.category) || "");
+    const eng = String((item && item.engname) || "");
+    if (cat === "符文" || cat === "灵核" || cat === "雕像" || cat === "圣典" || cat === "凝视" || cat === "渡鸦之触") {
+      return "augment";
+    }
+    if (cat === "预兆") return "omen";
+    if (cat === "血脉辅助宝石") return "support gems";
+    if (eng.includes("Rune") || eng.includes("Soul Core") || eng.includes("Idol")) return "augment";
+    return "stackable currency";
+  }
+
+  function resolveTierVoiceLevel(tier, tIdx) {
+    const valid = ["jackpot", "ultra", "high", "mid", "low"];
+    const raw = String((tier && tier.voice_level) || "").trim().toLowerCase();
+    if (valid.includes(raw)) return raw;
+    const tid = String((tier && tier.id) || "");
+    if (tid === "tier_d100" || tid === "tier_d30") return "jackpot";
+    if (tid === "tier_d10") return "ultra";
+    if (tid === "tier_d1") return "high";
+    if (tid === "tier_c1") return "mid";
+    if (tid === "tier_low") return "low";
+    if (tIdx <= 1) return "jackpot";
+    if (tIdx === 2) return "ultra";
+    if (tIdx === 3) return "high";
+    if (tIdx === 4) return "mid";
+    return "low";
+  }
+
+  function pickHigherFamilySound(primarySound, candidateSound, catSounds) {
+    if (!catSounds || !primarySound || !candidateSound) return primarySound || candidateSound || "";
+    const rankByStem = {};
+    ["low", "mid", "high", "ultra", "jackpot"].forEach((k, rank) => {
+      const f = catSounds[k];
+      if (f) {
+        const stem = f.replace(/\.[^.]+$/, "").toLowerCase();
+        rankByStem[stem] = Math.max(rankByStem[stem] ?? -1, rank);
+      }
+    });
+    const pStem = primarySound.replace(/\.[^.]+$/, "").toLowerCase();
+    const cStem = candidateSound.replace(/\.[^.]+$/, "").toLowerCase();
+    if (pStem in rankByStem && cStem in rankByStem) {
+      return rankByStem[cStem] > rankByStem[pStem] ? candidateSound : primarySound;
+    }
+    return primarySound;
+  }
+
+  function resolveMarketAutoSound(item, tier, baseSoundMap, tierRank, baseSoundPatterns) {
+    if (!tier) return "";
+    const tierMode = String(tier.sound_mode || "keep").toLowerCase();
+    if (tierMode === "none") return "";
+    if (tierMode === "custom") {
+      return matchExactSoundByStem(tier.sound_file || "") || normalizeSoundName(tier.sound_file || "");
+    }
+    const tIdx = tierRank.get(tier.id) ?? 0;
+    const cat = item.category || "";
+    const catSounds = (state.categoryDefaultSounds || {})[cat];
+    const voiceLevel = resolveTierVoiceLevel(tier, tIdx);
+    const tierCatSound = catSounds
+      ? catSounds[voiceLevel] || catSounds.jackpot || catSounds.ultra || catSounds.high || catSounds.mid || catSounds.low || ""
+      : "";
+    const isValueTieredCat = state.valueTieredVoiceCategories && state.valueTieredVoiceCategories.has(cat);
+
+    // 1. Direct Chinese item-name exact match first (preserves 神圣石/萃取石/神圣之花/破损三耀之火 etc.;
+    // skips bare category name inside Track-A so high-priced 星辉矿石 gets 优质/高价/超级/极品星辉矿石)
+    const direct = matchSoundForItemName(item.item_name || "", false);
+    if (direct) {
+      const lowStem = catSounds && catSounds.low ? catSounds.low.replace(/\.[^.]+$/, "").toLowerCase() : "";
+      const dirStem = direct.replace(/\.[^.]+$/, "").toLowerCase();
+      if (!(isValueTieredCat && lowStem && dirStem === lowStem)) {
+        return direct;
+      }
+    }
+
+    // 2. Track-A: Unified 5-tier live-price-driven category voice (极品/超级/高价/优质/基础)
+    if (isValueTieredCat && tierCatSound) {
+      return matchExactSoundByStem(tierCatSound) || tierCatSound;
+    }
+
+    // 3. Track-B: Non-value-tiered categories (baseSoundMap -> substring patterns -> family match -> category fallback)
+    const bsmHit = baseSoundMap[item.engname];
+    if (bsmHit) {
+      return matchExactSoundByStem(bsmHit) || bsmHit;
+    }
+    const patterns = baseSoundPatterns || buildBaseSoundPatterns();
+    const eng = String(item.engname || "");
+    const itemCls = inferItemClassForSound(item);
+    for (const p of patterns) {
+      if (!eng.includes(p.pat)) continue;
+      if (p.classes.length && itemCls && !p.classes.includes(itemCls)) continue;
+      const chosen = pickHigherFamilySound(p.sf, tierCatSound, catSounds);
+      return matchExactSoundByStem(chosen) || chosen;
+    }
+    const family = matchSoundForItemName(item.item_name || "", true);
+    if (family) {
+      const lowStem = catSounds && catSounds.low ? catSounds.low.replace(/\.[^.]+$/, "").toLowerCase() : "";
+      const famStem = family.replace(/\.[^.]+$/, "").toLowerCase();
+      if (!(catSounds && voiceLevel !== "low" && lowStem && famStem === lowStem && catSounds.mid !== catSounds.low)) {
+        return family;
+      }
+    }
+    if (tierCatSound) {
+      return matchExactSoundByStem(tierCatSound) || tierCatSound;
+    }
+    // 4. Price-tier fallback sound ("" on tier_low)
+    const tf = normalizeSoundName(tier.sound_file || "");
+    return tf ? matchExactSoundByStem(tf) || tf : "";
+  }
+
+  function resolveMarketEffectiveSound(item, tier, ov, baseSoundMap, tierRank, baseSoundPatterns) {
+    const autoSound = resolveMarketAutoSound(item, tier, baseSoundMap, tierRank, baseSoundPatterns);
+    const ovSoundMode = String((ov && ov.sound_mode) || "auto").toLowerCase();
+    if (ovSoundMode === "none") {
+      return { selectValue: "__none__", effectiveFile: "", autoFile: autoSound, isCustom: true, isMuted: true };
+    }
+    if (ovSoundMode === "custom" && ov && ov.sound_file) {
+      const resolved = matchExactSoundByStem(ov.sound_file) || normalizeSoundName(ov.sound_file);
+      return { selectValue: resolved, effectiveFile: resolved, autoFile: autoSound, isCustom: true, isMuted: false };
+    }
+    return { selectValue: "__auto__", effectiveFile: autoSound, autoFile: autoSound, isCustom: false, isMuted: !autoSound };
+  }
+
+  function findStageDefaultRuleForBaseType(engname) {
+    return (state.config.rules || []).find(
+      (r) =>
+        r.price_mode === "stage_default" &&
+        (r.base_types || []).includes(engname) &&
+        !(r.extra_conditions || []).length
+    );
+  }
+
+  function resolveMarketEffectiveMinimap(tier, ov, engname = "") {
+    if (ov && ov.minimap_override) {
+      const sz = ov.minimap_size === null || ov.minimap_size === undefined ? "" : String(ov.minimap_size);
+      return {
+        size: sz,
+        color: sz ? ov.minimap_color || "Yellow" : "",
+        shape: sz ? ov.minimap_shape || "Star" : "",
+        isCustom: true,
+      };
+    }
+    // When an item is styled by a dedicated stage_default rule (e.g. 点金石 / 瓦尔宝珠 / 崇高石)
+    // and not pinned to a different tier, display that rule's minimap icon accurately.
+    const isPinnedMode = ov && (ov.mode === "fixed_show" || ov.mode === "pin_tier");
+    const stageRule = !isPinnedMode && engname ? findStageDefaultRuleForBaseType(engname) : null;
+    const src = stageRule || tier;
+    const sz = src && src.minimap_size !== null && src.minimap_size !== undefined ? String(src.minimap_size) : "";
+    return {
+      size: sz,
+      color: sz ? (src && src.minimap_color) || "Yellow" : "",
+      shape: sz ? (src && src.minimap_shape) || "Star" : "",
+      isCustom: false,
+    };
+  }
+
+  function hasAnyMarketOverride(ov) {
+    if (!ov) return false;
+    const mode = String(ov.mode || "auto");
+    if (mode !== "auto") return true;
+    const sm = String(ov.sound_mode || "auto").toLowerCase();
+    if (sm === "none" || (sm === "custom" && ov.sound_file)) return true;
+    if (ov.minimap_override) return true;
+    return false;
+  }
+
+  function cleanupMarketOverride(eng) {
+    const map = state.config.item_overrides || {};
+    const ov = map[eng];
+    if (!ov) return;
+    if (!hasAnyMarketOverride(ov)) {
+      delete map[eng];
+    }
+  }
+
+  function buildMarketSoundOptionsHtml(selectedVal, autoSoundFile) {
+    const autoLabel = autoSoundFile
+      ? t("marketSoundAutoFmt", { name: autoSoundFile })
+      : t("marketSoundAutoMute");
+    const opts = [
+      `<option value="__auto__" ${selectedVal === "__auto__" ? "selected" : ""}>${escapeHtml(autoLabel)}</option>`,
+      `<option value="__none__" ${selectedVal === "__none__" ? "selected" : ""}>${escapeHtml(t("marketSoundMute"))}</option>`,
+    ];
+    state.soundFiles.forEach((f) => {
+      opts.push(`<option value="${escapeHtml(f)}" ${f === selectedVal ? "selected" : ""}>${escapeHtml(f)}</option>`);
+    });
+    if (selectedVal && selectedVal !== "__auto__" && selectedVal !== "__none__" && !state.soundFiles.includes(selectedVal)) {
+      opts.push(`<option value="${escapeHtml(selectedVal)}" selected>${escapeHtml(selectedVal)}</option>`);
+    }
+    return opts.join("");
   }
 
   function buildSoundOptionsHtml(selectedFile) {
@@ -867,7 +1189,7 @@
       if (srcF && (it.source || "poecurrency_cn") !== srcF) return false;
       if (catF && it.category !== catF) return false;
       const ov = overrides[it.engname] || { mode: "auto" };
-      if (ovF === "pinned" && (!ov.mode || ov.mode === "auto")) return false;
+      if (ovF === "pinned" && !hasAnyMarketOverride(ov)) return false;
       if (ovF === "new" && !(it.is_new || it.is_template_new)) return false;
       const matched = resolveItemTier(it);
       if (tierF && (!matched || matched.id !== tierF)) return false;
@@ -878,29 +1200,42 @@
     $("marketFilterMeta").textContent = t("countRowsFmt", { n: filtered.length });
     state.visibleMarketIds = filtered.map((it) => it.engname);
 
+    const baseSoundMap = buildBaseSoundMap();
+    const baseSoundPatterns = buildBaseSoundPatterns();
+    const tierRank = new Map(sortedTiers.map((tr, i) => [tr.id, i]));
+    const sizeShortMap = t("minimapSizeShort") || { "": "-", "0": "L", "1": "M", "2": "S" };
+
     $("marketTableBody").innerHTML = filtered
       .map((it, idx) => {
         const isSel = state.selectedMarket.has(it.engname);
         const tier = resolveItemTier(it);
         const ov = overrides[it.engname] || { mode: "auto", tier_id: tier ? tier.id : "" };
+        const effTier = resolveEffectiveMarketTier(it, ov, sortedTiers);
         const { primary, secondary } = formatItemPricePair(it, unit);
-
-        let statusTag = `<span class="tag tag-ok">${escapeHtml(t("statusNormal"))}</span>`;
-        if (it.source === "intl_ninja" || it.confidence === "intl_fallback") {
-          statusTag = `<span class="tag tag-gold" title="${escapeHtml(t("tipSubMarket"))}">${escapeHtml(t("srcIntlFallback"))}</span>`;
-        } else if (it.confidence === "history_fallback") {
-          statusTag = `<span class="tag tag-warn">${escapeHtml(t("statusHistory"))}</span>`;
-        } else if (it.confidence === "wide_spread") {
-          statusTag = `<span class="tag tag-warn">${escapeHtml(t("statusWide"))}</span>`;
-        } else if (it.confidence === "no_data") {
-          statusTag = `<span class="tag tag-danger">${escapeHtml(t("statusNoData"))}</span>`;
-        }
 
         const tierTag = tier
           ? `<span class="poe-drop-mini" style="${renderDropStyle(tier, 0.3)}">${escapeHtml(
               state.lang === "en" ? tier.name_en || tier.name_zh : tier.name_zh
             )}</span>`
           : `<span style="color:var(--text-muted);">-</span>`;
+
+        const soundInfo = resolveMarketEffectiveSound(it, effTier, ov, baseSoundMap, tierRank, baseSoundPatterns);
+        const soundCls = soundInfo.isCustom
+          ? soundInfo.isMuted
+            ? "sound-muted-override"
+            : "sound-custom-override"
+          : "";
+        const mmInfo = resolveMarketEffectiveMinimap(effTier, ov, it.engname);
+        const hasMm = mmInfo.size !== "";
+        const mmSvg = renderMinimapIconSvg(mmInfo.shape || "Star", mmInfo.color || "Yellow", mmInfo.size, 15);
+        const mmShort = mmInfo.isCustom
+          ? sizeShortMap[mmInfo.size] || "-"
+          : t("marketMinimapInheritTag");
+        const mmTip = `${t("tipMarketMinimapBtn")} (${
+          mmInfo.isCustom
+            ? formatMinimapSummaryText(mmInfo.size, mmInfo.color, mmInfo.shape)
+            : `${t("marketMinimapInheritedStatus")} · ${formatMinimapSummaryText(mmInfo.size, mmInfo.color, mmInfo.shape)}`
+        })`;
 
         const modeCls =
           ov.mode === "fixed_show" || ov.mode === "pin_tier"
@@ -946,7 +1281,7 @@
           <td>
             <div class="item-cell" title="${escapeHtml(hoverName)}">
               ${it.icon ? `<img class="item-icon" src="${escapeHtml(it.icon)}" loading="lazy" alt="" />` : `<div class="item-icon"></div>`}
-              <div class="item-title">${escapeHtml(displayName)}</div>
+              <div class="item-title">${escapeHtml(displayName)}${newStatusTag}</div>
             </div>
           </td>
           <td><span class="tag" title="${escapeHtml(it.inferred_class || "")}">${escapeHtml(it.category)}</span></td>
@@ -954,8 +1289,27 @@
             <div class="price-main">${escapeHtml(primary)}</div>
             <div class="price-sub">${escapeHtml(secondary)}</div>
           </td>
-          <td><div class="inline-pair" style="flex-wrap:wrap;gap:4px;">${statusTag}${newStatusTag}</div></td>
           <td>${tierTag}</td>
+          <td>
+            <div class="market-media-cell">
+              <button type="button" class="minimap-trigger-btn ${hasMm ? "has-icon" : ""} ${
+                mmInfo.isCustom ? "is-custom-override" : "is-inherited"
+              }" data-market-minimap="${escapeHtml(it.engname)}" title="${escapeHtml(mmTip)}">${mmSvg}<span>${escapeHtml(
+          mmShort
+        )}</span></button>
+              <select class="select-cell market-sound-select ${soundCls}" data-market-sound="${escapeHtml(
+          it.engname
+        )}" title="${escapeHtml(t("tipMarketSoundSelect"))}">${buildMarketSoundOptionsHtml(
+          soundInfo.selectValue,
+          soundInfo.autoFile
+        )}</select>
+              <button class="btn-play" type="button" data-play-sound="${escapeHtml(
+                soundInfo.effectiveFile || ""
+              )}" title="${escapeHtml(t("tipPlaySoundBtn"))}" ${soundInfo.effectiveFile ? "" : "disabled"}>${escapeHtml(
+          t("btnPlay")
+        )}</button>
+            </div>
+          </td>
           <td>
             <div class="inline-pair" style="flex-wrap:wrap;">
               <select class="select-cell ${modeCls}" data-item-mode="${escapeHtml(it.engname)}" title="${escapeHtml(t("tipItemOverride"))}">
@@ -972,6 +1326,7 @@
       })
       .join("");
     updateBulkBarUI("market");
+    if (window.KaKaSelect) window.KaKaSelect.sync($("marketTableBody"));
   }
 
   /* ---- SUBVIEW 1B: Tablets & Affixes ---- */
@@ -1976,6 +2331,18 @@
       if (bmTierWrap) bmTierWrap.classList.toggle("hidden", bmMode.value !== "fixed_show" && bmMode.value !== "pin_tier");
     }
 
+    const bmSound = $("bulkMarketSound");
+    if (bmSound) {
+      const prevS = bmSound.value || "__auto__";
+      const sOpts = [
+        `<option value="__auto__">${escapeHtml(t("marketSoundBulkAuto"))}</option>`,
+        `<option value="__none__">${escapeHtml(t("marketSoundMute"))}</option>`,
+        ...state.soundFiles.map((f) => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`),
+      ];
+      bmSound.innerHTML = sOpts.join("");
+      bmSound.value = prevS;
+    }
+
     const btMode = $("bulkTabletMode");
     const btTier = $("bulkTabletTier");
     const btTierWrap = $("bulkTabletTierWrap");
@@ -2044,7 +2411,6 @@
     $("tiersList").innerHTML = tiers
       .map((tier, idx) => {
         const nameVal = state.lang === "en" ? tier.name_en || tier.name_zh : tier.name_zh || tier.name_en;
-        const maxAttr = tier.max_value != null && String(tier.max_value).trim() !== "" ? tier.max_value : "";
         const presetChips = Object.keys(THEME_PRESETS)
           .map(
             (pk) =>
@@ -2053,6 +2419,12 @@
               )}</button>`
           )
           .join("");
+        const tierSoundOpts = [
+          `<option value="" ${!tier.sound_file ? "selected" : ""}>${escapeHtml(t("tierNoSoundOpt"))}</option>`,
+          ...state.soundFiles.map(
+            (f) => `<option value="${escapeHtml(f)}" ${f === tier.sound_file ? "selected" : ""}>${escapeHtml(f)}</option>`
+          ),
+        ].join("");
 
         return `
         <div class="tier-row-card" data-tier-idx="${idx}">
@@ -2081,14 +2453,6 @@
                 </div>
               </div>
 
-              <div class="ctrl" title="${escapeHtml(t("tipMaxThreshold"))}">
-                <label>${escapeHtml(t("lblMaxThreshold"))}</label>
-                <div class="inline-pair">
-                  <input class="input" style="width:74px;" type="number" step="0.1" min="0" placeholder="∞" data-tier-field="max_value" value="${escapeHtml(maxAttr)}" />
-                  <select class="select" style="flex:1;" data-tier-field="max_unit" ${getAvailableUnits().length <= 1 ? "disabled" : ""}>${buildUnitOptionsHtml(tier.max_unit || tier.unit)}</select>
-                </div>
-              </div>
-
               <div class="ctrl" title="${escapeHtml(t("tipFontSize"))}">
                 <label>${escapeHtml(t("lblFontSize"))}</label>
                 <input class="input" style="width:96px;text-align:center;" type="number" min="0" max="100" step="1" data-tier-field="font_size" value="${clampFontSize(tier.font_size, 40)}" title="${escapeHtml(t("tipFontSize"))}" />
@@ -2098,6 +2462,19 @@
                 <label>${escapeHtml(t("lblBeam"))}</label>
                 <select class="select" data-tier-field="play_effect">
                   ${dd.play_effects.map((p) => `<option value="${escapeHtml(p)}" ${tier.play_effect === p ? "selected" : ""}>${escapeHtml(formatPlayEffectLabel(p))}</option>`).join("")}
+                </select>
+              </div>
+
+              <div class="ctrl" title="${escapeHtml(t("tipTierVoiceLevel"))}">
+                <label>${escapeHtml(t("lblTierVoiceLevel"))}</label>
+                <select class="select" data-tier-field="voice_level">
+                  ${(dd.voice_levels || ["jackpot", "ultra", "high", "mid", "low"])
+                    .map((vl) => {
+                      const curVl = resolveTierVoiceLevel(tier, idx);
+                      const lblMap = t("voiceLevelLabels") || {};
+                      return `<option value="${escapeHtml(vl)}" ${curVl === vl ? "selected" : ""}>${escapeHtml(lblMap[vl] || vl)}</option>`;
+                    })
+                    .join("")}
                 </select>
               </div>
             </div>
@@ -2144,16 +2521,11 @@
                 </div>
               </div>
 
-              <div class="ctrl">
+              <div class="ctrl" title="${escapeHtml(t("tipTierSoundMode"))}">
                 <label>${escapeHtml(t("lblSound"))}</label>
                 <div class="inline-pair">
-                  <select class="select" style="width:108px;" data-tier-field="sound_mode" title="${escapeHtml(t("tipTierSoundMode"))}">
-                    <option value="keep" ${tier.sound_mode === "keep" ? "selected" : ""}>${escapeHtml(t("soundKeep"))}</option>
-                    <option value="custom" ${tier.sound_mode === "custom" ? "selected" : ""}>${escapeHtml(t("soundCustom"))}</option>
-                    <option value="none" ${tier.sound_mode === "none" ? "selected" : ""}>${escapeHtml(t("soundNone"))}</option>
-                  </select>
-                  <select class="select" style="flex:1;min-width:140px;" data-tier-field="sound_file" ${tier.sound_mode === "none" ? "disabled" : ""}>${buildSoundOptionsHtml(tier.sound_file)}</select>
-                  <button class="btn-play" type="button" data-play-sound="${escapeHtml(tier.sound_file || "")}" title="${escapeHtml(t("tipPlaySoundBtn"))}">${escapeHtml(t("btnPlay"))}</button>
+                  <select class="select" style="flex:1;min-width:160px;" data-tier-field="sound_file" title="${escapeHtml(t("tipTierSoundMode"))}">${tierSoundOpts}</select>
+                  <button class="btn-play" type="button" data-play-sound="${escapeHtml(tier.sound_file || "")}" title="${escapeHtml(t("tipPlaySoundBtn"))}" ${tier.sound_file ? "" : "disabled"}>${escapeHtml(t("btnPlay"))}</button>
                 </div>
               </div>
             </div>
@@ -2393,18 +2765,71 @@
         () => {
           state.config.item_overrides = state.config.item_overrides || {};
           state.selectedMarket.forEach((eng) => {
+            const prev = { ...(state.config.item_overrides[eng] || {}) };
             if (mode === "auto") {
-              delete state.config.item_overrides[eng];
+              prev.mode = "auto";
+              delete prev.tier_id;
+              state.config.item_overrides[eng] = prev;
+              cleanupMarketOverride(eng);
             } else {
-              state.config.item_overrides[eng] = { mode, tier_id: tierId };
+              state.config.item_overrides[eng] = { ...prev, mode, tier_id: tierId };
             }
           });
           scheduleAutoSave();
           renderMarketTable();
+          applyReadOnlyLock();
           showToast(t("toastBulkApplied", { n: count }), "success");
         }
       );
     });
+
+    const btnBulkMarketSound = $("btnBulkMarketSound");
+    if (btnBulkMarketSound) {
+      btnBulkMarketSound.addEventListener("click", () => {
+        if (state.serverStopped || !state.selectedMarket.size) return;
+        const val = $("bulkMarketSound").value || "__auto__";
+        const count = state.selectedMarket.size;
+        const detail = `${t("lblSound")} → ${getSelectedOptionLabel("bulkMarketSound")}`;
+        openConfirmDialog(
+          t("confirmBulkEditTitle"),
+          t("confirmBulkEditBody", { n: count, detail }),
+          t("btnConfirm"),
+          () => {
+            state.config.item_overrides = state.config.item_overrides || {};
+            state.selectedMarket.forEach((eng) => {
+              const prev = { mode: "auto", ...(state.config.item_overrides[eng] || {}) };
+              if (val === "__auto__") {
+                delete prev.sound_mode;
+                delete prev.sound_file;
+                delete prev.sound_volume;
+              } else if (val === "__none__") {
+                prev.sound_mode = "none";
+                delete prev.sound_file;
+                prev.sound_volume = 0;
+              } else {
+                prev.sound_mode = "custom";
+                prev.sound_file = val;
+                prev.sound_volume = 300;
+              }
+              state.config.item_overrides[eng] = prev;
+              cleanupMarketOverride(eng);
+            });
+            scheduleAutoSave();
+            renderMarketTable();
+            applyReadOnlyLock();
+            showToast(t("toastBulkApplied", { n: count }), "success");
+          }
+        );
+      });
+    }
+
+    const btnBulkMarketMinimap = $("btnBulkMarketMinimap");
+    if (btnBulkMarketMinimap) {
+      btnBulkMarketMinimap.addEventListener("click", () => {
+        if (state.serverStopped || !state.selectedMarket.size) return;
+        openMinimapModal({ kind: "bulk_market" });
+      });
+    }
 
     // ---- Bulk Actions: Tablets ----
     $("bulkTabletMode").addEventListener("change", () => syncOverrideTierVisibility("bulkTabletMode", "bulkTabletTierWrap"));
@@ -2827,12 +3252,29 @@
     }
 
     $("marketTableBody").addEventListener("click", (e) => {
+      const playBtn = e.target.closest("[data-play-sound]");
+      if (playBtn) {
+        if (!playBtn.disabled && playBtn.dataset.playSound) playSound(playBtn.dataset.playSound);
+        return;
+      }
+      const mmBtn = e.target.closest("[data-market-minimap]");
+      if (mmBtn) {
+        if (!state.serverStopped) openMinimapModal({ kind: "market_item", id: mmBtn.dataset.marketMinimap });
+        return;
+      }
       const btn = e.target.closest("[data-promote-item]");
       if (!btn || btn.disabled || state.serverStopped) return;
       const eng = btn.dataset.promoteItem;
       const item = ((state.prices && state.prices.items) || []).find((x) => x.engname === eng);
       if (!item) return;
-      const tier = resolveItemTier(item) || getSortedTiers()[0] || {};
+      const sortedTiers = getSortedTiers();
+      const ov = (state.config.item_overrides || {})[eng] || { mode: "auto" };
+      const tier = resolveEffectiveMarketTier(item, ov, sortedTiers) || {};
+      const baseSoundMap = buildBaseSoundMap();
+      const baseSoundPatterns = buildBaseSoundPatterns();
+      const tierRank = new Map(sortedTiers.map((tr, i) => [tr.id, i]));
+      const soundInfo = resolveMarketEffectiveSound(item, tier, ov, baseSoundMap, tierRank, baseSoundPatterns);
+      const mmInfo = resolveMarketEffectiveMinimap(tier, ov, eng);
       const cls = item.inferred_class || "Stackable Currency";
       state.config.rules.unshift({
         id: `rule_custom_${Date.now()}`,
@@ -2853,13 +3295,13 @@
         border_color: tier.border_color || "255 190 0",
         background_color: tier.background_color || "24 98 206 255",
         font_size: Number(tier.font_size) || 44,
-        minimap_size: tier.minimap_size || "1",
-        minimap_color: tier.minimap_color || "Yellow",
-        minimap_shape: tier.minimap_shape || "Star",
+        minimap_size: mmInfo.size,
+        minimap_color: mmInfo.color,
+        minimap_shape: mmInfo.shape,
         play_effect: tier.play_effect || "Yellow",
-        sound_file: tier.sound_file || "",
-        sound_volume: tier.sound_file ? Number(tier.sound_volume) || 300 : 0,
-        disable_drop_sound: Boolean(tier.sound_file),
+        sound_file: soundInfo.effectiveFile || "",
+        sound_volume: soundInfo.effectiveFile ? Number(tier.sound_volume) || 300 : 0,
+        disable_drop_sound: Boolean(soundInfo.effectiveFile),
       });
       scheduleAutoSave();
       renderHeader();
@@ -2883,17 +3325,53 @@
       if (e.target.dataset.itemMode) {
         const eng = e.target.dataset.itemMode;
         const mode = e.target.value;
-        if (mode === "auto") delete state.config.item_overrides[eng];
-        else {
-          const prev = state.config.item_overrides[eng] || {};
-          state.config.item_overrides[eng] = { mode, tier_id: prev.tier_id || (getSortedTiers()[1] || getSortedTiers()[0] || {}).id || "" };
+        const prev = { ...(state.config.item_overrides[eng] || {}) };
+        if (mode === "auto") {
+          prev.mode = "auto";
+          delete prev.tier_id;
+          state.config.item_overrides[eng] = prev;
+          cleanupMarketOverride(eng);
+        } else {
+          state.config.item_overrides[eng] = {
+            ...prev,
+            mode,
+            tier_id: prev.tier_id || (getSortedTiers()[1] || getSortedTiers()[0] || {}).id || "",
+          };
         }
         scheduleAutoSave();
         renderMarketTable();
+        applyReadOnlyLock();
       } else if (e.target.dataset.itemTier) {
         const eng = e.target.dataset.itemTier;
-        state.config.item_overrides[eng] = { ...(state.config.item_overrides[eng] || { mode: "pin_tier" }), tier_id: e.target.value };
+        state.config.item_overrides[eng] = {
+          ...(state.config.item_overrides[eng] || { mode: "pin_tier" }),
+          tier_id: e.target.value,
+        };
         scheduleAutoSave();
+        renderMarketTable();
+        applyReadOnlyLock();
+      } else if (e.target.dataset.marketSound) {
+        const eng = e.target.dataset.marketSound;
+        const val = e.target.value;
+        const prev = { mode: "auto", ...(state.config.item_overrides[eng] || {}) };
+        if (val === "__auto__") {
+          delete prev.sound_mode;
+          delete prev.sound_file;
+          delete prev.sound_volume;
+        } else if (val === "__none__") {
+          prev.sound_mode = "none";
+          delete prev.sound_file;
+          prev.sound_volume = 0;
+        } else {
+          prev.sound_mode = "custom";
+          prev.sound_file = val;
+          prev.sound_volume = 300;
+        }
+        state.config.item_overrides[eng] = prev;
+        cleanupMarketOverride(eng);
+        scheduleAutoSave();
+        renderMarketTable();
+        applyReadOnlyLock();
       }
     });
 
@@ -3227,9 +3705,10 @@
         ...THEME_PRESETS.coldblue,
         font_size: 42,
         sound_mode: "keep",
-        sound_file: "混沌石.mp3",
+        voice_level: defUnit === "d" ? "high" : "mid",
+        sound_file: "有价值物品.mp3",
         sound_volume: 300,
-        disable_drop_sound: true,
+        disable_drop_sound: false,
       });
       scheduleAutoSave();
       renderTiers();
@@ -3300,7 +3779,9 @@
           const clamped = clampFontSize(e.target.value, 0);
           tier.font_size = clamped;
           e.target.value = String(clamped);
-          scheduleAutoSave();
+        } else if (e.target.dataset.tierField === "sound_file") {
+          tier.sound_mode = "keep";
+          tier.sound_volume = 300;
         }
         scheduleAutoSave();
         renderTiers();
@@ -3725,6 +4206,43 @@
           applyReadOnlyLock();
         }
         closeMinimapModal();
+      } else if (target.kind === "market_item") {
+        state.config.item_overrides = state.config.item_overrides || {};
+        const prev = { mode: "auto", ...(state.config.item_overrides[target.id] || {}) };
+        prev.minimap_override = true;
+        prev.minimap_size = nextSize;
+        prev.minimap_color = nextColor;
+        prev.minimap_shape = nextShape;
+        state.config.item_overrides[target.id] = prev;
+        scheduleAutoSave();
+        renderMarketTable();
+        applyReadOnlyLock();
+        closeMinimapModal();
+      } else if (target.kind === "bulk_market") {
+        const selected = Array.from(state.selectedMarket);
+        closeMinimapModal();
+        if (!selected.length) return;
+        const detail = `${t("lblIcon")} → ${formatMinimapSummaryText(nextSize, nextColor, nextShape)}`;
+        openConfirmDialog(
+          t("confirmBulkEditTitle"),
+          t("confirmBulkEditBody", { n: selected.length, detail }),
+          t("btnConfirm"),
+          () => {
+            state.config.item_overrides = state.config.item_overrides || {};
+            selected.forEach((eng) => {
+              const prev = { mode: "auto", ...(state.config.item_overrides[eng] || {}) };
+              prev.minimap_override = true;
+              prev.minimap_size = nextSize;
+              prev.minimap_color = nextColor;
+              prev.minimap_shape = nextShape;
+              state.config.item_overrides[eng] = prev;
+            });
+            scheduleAutoSave();
+            renderMarketTable();
+            applyReadOnlyLock();
+            showToast(t("toastBulkApplied", { n: selected.length }), "success");
+          }
+        );
       } else if (target.kind === "bulk_rules") {
         const targets = getSelectedRules();
         closeMinimapModal();
@@ -3748,6 +4266,58 @@
         );
       }
     });
+
+    const btnResetInherit = $("minimapModalResetInherit");
+    if (btnResetInherit) {
+      btnResetInherit.addEventListener("click", () => {
+        const target = state.minimapTarget;
+        if (!target) {
+          closeMinimapModal();
+          return;
+        }
+        if (target.kind === "market_item") {
+          state.config.item_overrides = state.config.item_overrides || {};
+          const prev = state.config.item_overrides[target.id];
+          if (prev) {
+            delete prev.minimap_override;
+            delete prev.minimap_size;
+            delete prev.minimap_color;
+            delete prev.minimap_shape;
+            cleanupMarketOverride(target.id);
+          }
+          scheduleAutoSave();
+          renderMarketTable();
+          applyReadOnlyLock();
+          closeMinimapModal();
+        } else if (target.kind === "bulk_market") {
+          const selected = Array.from(state.selectedMarket);
+          closeMinimapModal();
+          if (!selected.length) return;
+          const detail = `${t("lblIcon")} → ${t("marketMinimapInheritedStatus")}`;
+          openConfirmDialog(
+            t("confirmBulkEditTitle"),
+            t("confirmBulkEditBody", { n: selected.length, detail }),
+            t("btnConfirm"),
+            () => {
+              state.config.item_overrides = state.config.item_overrides || {};
+              selected.forEach((eng) => {
+                const prev = state.config.item_overrides[eng];
+                if (!prev) return;
+                delete prev.minimap_override;
+                delete prev.minimap_size;
+                delete prev.minimap_color;
+                delete prev.minimap_shape;
+                cleanupMarketOverride(eng);
+              });
+              scheduleAutoSave();
+              renderMarketTable();
+              applyReadOnlyLock();
+              showToast(t("toastBulkApplied", { n: selected.length }), "success");
+            }
+          );
+        }
+      });
+    }
 
     // Preview modal
     const closePreview = () => $("previewModal").classList.add("hidden");
@@ -4645,9 +5215,27 @@
         color: tier.minimap_color || (sz ? "Yellow" : ""),
         shape: tier.minimap_shape || (sz ? "Star" : ""),
       };
+    } else if (target.kind === "market_item") {
+      const item = ((state.prices && state.prices.items) || []).find((x) => x.engname === target.id);
+      const ov = (state.config.item_overrides || {})[target.id] || {};
+      const effTier = item ? resolveEffectiveMarketTier(item, ov, getSortedTiers()) : null;
+      const mm = resolveMarketEffectiveMinimap(effTier, ov, target.id);
+      titleSuffix = item ? (state.lang === "en" ? item.engname : item.item_name) : target.id;
+      state.minimapDraft = {
+        size: mm.size,
+        color: mm.color || (mm.size ? "Yellow" : ""),
+        shape: mm.shape || (mm.size ? "Star" : ""),
+      };
+    } else if (target.kind === "bulk_market") {
+      titleSuffix = t("bulkSelectedFmt", { n: state.selectedMarket.size });
+      state.minimapDraft = { size: "1", color: "Yellow", shape: "Star" };
     } else if (target.kind === "bulk_rules") {
       titleSuffix = t("bulkSelectedFmt", { n: state.selectedRules.size });
       state.minimapDraft = { size: "1", color: "Yellow", shape: "Star" };
+    }
+    const inheritBtn = $("minimapModalResetInherit");
+    if (inheritBtn) {
+      inheritBtn.classList.toggle("hidden", target.kind !== "market_item" && target.kind !== "bulk_market");
     }
     $("minimapModalTitle").textContent = titleSuffix ? `${t("modalMinimapTitle")} · ${titleSuffix}` : t("modalMinimapTitle");
     renderMinimapModal();
@@ -4722,6 +5310,8 @@
       state.rateLimit = data.rate_limit || { allowed: true, remaining_seconds: 0 };
       state.dropdowns = data.dropdown_options;
       state.soundFiles = data.sound_files || [];
+      state.categoryDefaultSounds = data.category_default_sounds || {};
+      state.valueTieredVoiceCategories = new Set(data.value_tiered_voice_categories || []);
       state.detectedDirs = data.detected_dirs || [];
       state.resolvedOutputDir = data.resolved_output_dir || "";
       state.licenseText = data.license_text || "";

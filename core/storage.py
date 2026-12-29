@@ -18,6 +18,9 @@ from .models import (
     PRICE_API_URL,
     PRICE_COOLDOWN_SECONDS,
     SOUND_DIR_NAME,
+    STAGE_AWARE_UTILITY_CURRENCY_BASETYPES,
+    STAGE_AWARE_UTILITY_RULE_IDS,
+    SUPPORTED_AUDIO_EXTENSIONS,
 )
 from .rate_limit import PriceUpdateRateLimiter
 from .runtime_paths import get_bundle_root
@@ -28,7 +31,7 @@ def _dir_has_audio_files(d: pathlib.Path) -> bool:
         if not d.is_dir():
             return False
         return any(
-            p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".ogg")
+            p.is_file() and p.suffix.lower() in SUPPORTED_AUDIO_EXTENSIONS
             for p in d.iterdir()
         )
     except OSError:
@@ -186,11 +189,13 @@ class KaKaStorage:
         ]
 
     def list_sound_files(self) -> list[str]:
-        """Return sorted list of .mp3 sound files available in 卡卡音效/."""
+        """Return sorted list of supported audio files available in 卡卡音效/."""
         if not self.sound_dir.exists():
             return []
         return sorted(
-            p.name for p in self.sound_dir.iterdir() if p.is_file() and p.suffix.lower() in (".mp3", ".wav", ".ogg")
+            p.name
+            for p in self.sound_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in SUPPORTED_AUDIO_EXTENSIONS
         )
 
     def load_license_text(self) -> str:
@@ -281,7 +286,7 @@ class KaKaStorage:
 
     def build_default_config(self) -> dict[str, Any]:
         return {
-            "version": 4,
+            "version": 9,
             "language": "zh",
             "api_url": PRICE_API_URL,
             "display_unit": "d",
@@ -331,6 +336,41 @@ class KaKaStorage:
                     st["order"] = order_idx
             changed = True
 
+        # Remove deprecated built-in tiers (tier_c5 & tier_e1) and align the 6 default tiers' voices
+        tiers = data.get("price_tiers")
+        if isinstance(tiers, list):
+            if any(isinstance(t, dict) and t.get("id") in ("tier_c5", "tier_e1") for t in tiers):
+                data["price_tiers"] = [
+                    t for t in tiers if not (isinstance(t, dict) and t.get("id") in ("tier_c5", "tier_e1"))
+                ]
+                tiers = data["price_tiers"]
+                changed = True
+
+            legacy_tier_sounds = {
+                "tier_d100": ({"卡兰德的魔镜.mp3"}, "keep", "超高价值物品.mp3", 300, True),
+                "tier_d30": ({"辛格拉的发辫.mp3"}, "keep", "超高价值物品.mp3", 300, True),
+                "tier_d10": ({"神圣石.mp3"}, "keep", "高价值物品.mp3", 300, True),
+                "tier_d1": ({"神圣石.mp3", "高价值物品.mp3"}, "keep", "有价值物品.mp3", 300, True),
+                "tier_c1": ({"混沌石.mp3", "有价值物品.mp3"}, "keep", "有你想要的东西.mp3", 300, True),
+            }
+            for t in tiers:
+                if not isinstance(t, dict):
+                    continue
+                tid = t.get("id")
+                if tid == "tier_low":
+                    if t.get("name_zh") == "低价档 (<1E)":
+                        t["name_zh"] = "低价档 (<1C)"
+                        t["name_en"] = "Below 1 Chaos"
+                        changed = True
+                elif tid in legacy_tier_sounds:
+                    old_set, new_mode, new_sf, new_vol, new_dis = legacy_tier_sounds[tid]
+                    if t.get("sound_file") in old_set:
+                        t["sound_mode"] = new_mode
+                        t["sound_file"] = new_sf
+                        t["sound_volume"] = new_vol
+                        t["disable_drop_sound"] = new_dis
+                        changed = True
+
         rules = data.get("rules")
         if isinstance(rules, list):
             for r in rules:
@@ -379,8 +419,139 @@ class KaKaStorage:
                             sa["late"] = sa.get("endgame", r.get("action", "Show"))
                         changed = True
 
-        if changed and int(data.get("version") or 0) < 4:
-            data["version"] = 4
+        # v5/v6 migration:
+        # 1) Enable exact item-name sound matching on untouched tier_low (<1C)
+        # 2) Promote Jianxin's core crafting/quality/socket/Chance/Vaal-Temple/splinter/flux/Verisium rules
+        #    from price_mode="auto" to "stage_default" so Campaign/Endgame/Late keep prominent highlight & voice.
+        if int(data.get("version") or 0) < 6:
+            if isinstance(tiers, list):
+                for t in tiers:
+                    if (
+                        isinstance(t, dict)
+                        and t.get("id") == "tier_low"
+                        and str(t.get("sound_mode") or "").lower() == "none"
+                        and not str(t.get("sound_file") or "").strip()
+                    ):
+                        t["sound_mode"] = "keep"
+                        t["sound_volume"] = 300
+                        changed = True
+            if isinstance(rules, list):
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    bts = r.get("base_types") or []
+                    is_target = (
+                        (len(bts) == 1 and bts[0] in STAGE_AWARE_UTILITY_CURRENCY_BASETYPES)
+                        or str(r.get("id") or "") in STAGE_AWARE_UTILITY_RULE_IDS
+                    )
+                    if (
+                        is_target
+                        and str(r.get("price_mode") or "") == "auto"
+                        and not (r.get("extra_conditions") or [])
+                    ):
+                        r["price_mode"] = "stage_default"
+                        changed = True
+            data["version"] = 6
+            changed = True
+
+        # v7 migration:
+        # 1) Upgrade dim gray tier_low (<1C) to crisp readable Warm Ivory-Amber (font 40)
+        # 2) Upgrade untouched dim 富豪石/低等工匠石 rules to match, and fix missing quote in rule_0199 (已鉴定项链)
+        if int(data.get("version") or 0) < 7:
+            if isinstance(tiers, list):
+                for t in tiers:
+                    if (
+                        isinstance(t, dict)
+                        and t.get("id") == "tier_low"
+                        and str(t.get("background_color") or "").strip() == "24 28 34 215"
+                        and int(t.get("font_size") or 36) <= 36
+                    ):
+                        t["text_color"] = "255 244 214"
+                        t["border_color"] = "224 182 96"
+                        t["background_color"] = "56 44 28 242"
+                        t["font_size"] = 40
+                        changed = True
+            if isinstance(rules, list):
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    if (
+                        str(r.get("background_color") or "").strip() == "24 28 34 215"
+                        and str(r.get("text_color") or "").strip() == "186 194 206"
+                    ):
+                        r["text_color"] = "255 244 214"
+                        r["border_color"] = "224 182 96"
+                        r["background_color"] = "56 44 28 242"
+                        changed = True
+                    conds = r.get("extra_conditions")
+                    if isinstance(conds, list):
+                        for i, c in enumerate(conds):
+                            if isinstance(c, str) and '"Countess\'" Marchioness\' ' in c:
+                                conds[i] = c.replace('"Countess\'" Marchioness\' ', '"Countess\'" "Marchioness\'" ')
+                                changed = True
+            data["version"] = 7
+            changed = True
+
+        # v8 migration:
+        # 1) Turn off disable_drop_sound by default on built-in price tiers
+        # 2) Normalize price tiers to unified "keep" sound_mode (item default voice first, tier voice fallback)
+        if int(data.get("version") or 0) < 8:
+            if isinstance(tiers, list):
+                builtin_tids = {"tier_d100", "tier_d30", "tier_d10", "tier_d1", "tier_c1", "tier_low"}
+                for t in tiers:
+                    if not isinstance(t, dict):
+                        continue
+                    if t.get("id") in builtin_tids and t.get("disable_drop_sound") is True:
+                        t["disable_drop_sound"] = False
+                        changed = True
+                    if str(t.get("sound_mode") or "").lower() != "keep":
+                        if str(t.get("sound_mode") or "").lower() == "none":
+                            t["sound_file"] = ""
+                        t["sound_mode"] = "keep"
+                        t["sound_volume"] = 300
+                        changed = True
+            data["version"] = 8
+            changed = True
+
+        # v9 migration:
+        # Attach explicit 5-tier 'voice_level' ('jackpot' | 'ultra' | 'high' | 'mid' | 'low')
+        # to every price tier so category voices stay 100% synced with live price tiers.
+        if int(data.get("version") or 0) < 9:
+            if isinstance(tiers, list):
+                default_vl = {
+                    "tier_d100": "jackpot",
+                    "tier_d30": "jackpot",
+                    "tier_d10": "ultra",
+                    "tier_d1": "high",
+                    "tier_c1": "mid",
+                    "tier_low": "low",
+                }
+                for t in tiers:
+                    if not isinstance(t, dict):
+                        continue
+                    if t.get("voice_level") not in ("jackpot", "ultra", "high", "mid", "low"):
+                        tid = str(t.get("id") or "")
+                        if tid in default_vl:
+                            t["voice_level"] = default_vl[tid]
+                        else:
+                            mv = float(t.get("min_value") or 0)
+                            u = str(t.get("unit") or "e").lower()
+                            if u == "d" and mv >= 30:
+                                t["voice_level"] = "jackpot"
+                            elif u == "d" and mv >= 10:
+                                t["voice_level"] = "ultra"
+                            elif u == "d" and mv >= 1:
+                                t["voice_level"] = "high"
+                            elif u in ("c", "d") and mv >= 1:
+                                t["voice_level"] = "mid"
+                            else:
+                                t["voice_level"] = "low"
+                        changed = True
+            data["version"] = 9
+            changed = True
+
+        if changed and int(data.get("version") or 0) < 9:
+            data["version"] = 9
         return changed
 
     def load_config(self) -> dict[str, Any]:

@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from .color_scheme import apply_kaka_color_scheme
-from .models import BASE_TYPE_ALIASES, SOUND_DIR_NAME
+from .models import BASE_TYPE_ALIASES, SOUND_DIR_NAME, SUPPORTED_AUDIO_EXTENSIONS
 
 _SECTION_RE = re.compile(r"^#\s*-+\s*(.*?)\s*-+\s*#$")
 _HEADER_RE = re.compile(r"^(Show|Hide)\s*(?:#\s*(.*))?$", re.IGNORECASE)
@@ -34,11 +34,132 @@ SPECIAL_CONDITION_PREFIXES = (
 
 
 def normalize_sound_filename(raw_path: str) -> str:
-    """Extract just the .mp3 basename so all sounds resolve under 卡卡音效/."""
+    """Extract just the audio basename (any supported format) so all sounds resolve under 卡卡音效/."""
     cleaned = raw_path.replace("\\", "/").strip()
     if "/" in cleaned:
         cleaned = cleaned.rsplit("/", 1)[-1]
     return cleaned.strip()
+
+
+_ITEM_LEVEL_SUFFIX_RE = re.compile(r"\s*[\(（][^\)）]+[\)）]\s*$")
+_GENERIC_TIER_SOUND_STEMS = frozenset(
+    {
+        "有价值物品",
+        "高价值物品",
+        "超高价值物品",
+        "有掉落哦",
+        "有你想要的东西",
+        "请更新过滤器",
+    }
+)
+
+
+def match_exact_sound_by_stem(
+    target_name: str,
+    available_sounds: set[str] | None,
+) -> str:
+    """Find an exact case-insensitive stem match in available_sounds across all supported audio formats.
+
+    Returns the matched filename (preserving its actual extension, e.g. .mp3/.wav/.ogg) or "" if not found.
+    Never falls back to a generic sound.
+    """
+    cleaned = normalize_sound_filename(target_name)
+    if not cleaned or not available_sounds:
+        return ""
+    if cleaned in available_sounds:
+        return cleaned
+
+    stem = cleaned.rsplit(".", 1)[0].lower() if "." in cleaned else cleaned.lower()
+    if not stem:
+        return ""
+    candidates: dict[str, str] = {}
+    for avail in available_sounds:
+        if "." not in avail:
+            continue
+        a_stem, a_ext = avail.rsplit(".", 1)
+        if a_stem.lower() == stem:
+            candidates[f".{a_ext.lower()}"] = avail
+    for ext in SUPPORTED_AUDIO_EXTENSIONS:
+        if ext in candidates:
+            return candidates[ext]
+    if candidates:
+        return next(iter(sorted(candidates.values())))
+    return ""
+
+
+def match_sound_for_item_name(
+    item_name: str,
+    available_sounds: set[str] | None,
+    *,
+    allow_substring: bool = False,
+) -> str:
+    """Match an item's display name (e.g. '神圣石', '阿兹莫里圣物厅钥匙') to an audio file in available_sounds.
+
+    1. Exact stem match against item_name.
+    2. Exact stem match after stripping trailing level/parenthetical tags (e.g. '秘术溶剂（等级20）' -> '秘术溶剂').
+    3. Optional longest contained stem match (len >= 3, excluding generic tier voices) for specific item families
+       such as '*圣物厅钥匙' -> '圣物厅钥匙.mp3' or '未切割精魂宝石 (8级)' -> '精魂宝石.mp3'.
+    """
+    name = str(item_name or "").strip()
+    if not name or not available_sounds:
+        return ""
+
+    exact = match_exact_sound_by_stem(name, available_sounds)
+    if exact:
+        return exact
+
+    stripped = _ITEM_LEVEL_SUFFIX_RE.sub("", name).strip()
+    if stripped and stripped != name:
+        exact_stripped = match_exact_sound_by_stem(stripped, available_sounds)
+        if exact_stripped:
+            return exact_stripped
+
+    if not allow_substring:
+        return ""
+
+    name_lower = name.lower()
+    best_stem = ""
+    best_file = ""
+    # Group available sounds by lowercase stem using preferred extension order
+    stem_best_file: dict[str, str] = {}
+    for ext in SUPPORTED_AUDIO_EXTENSIONS:
+        for avail in sorted(available_sounds):
+            if "." not in avail:
+                continue
+            a_stem, a_ext = avail.rsplit(".", 1)
+            if f".{a_ext.lower()}" == ext:
+                stem_best_file.setdefault(a_stem.lower(), avail)
+    for avail in sorted(available_sounds):
+        if "." in avail:
+            a_stem = avail.rsplit(".", 1)[0].lower()
+            stem_best_file.setdefault(a_stem, avail)
+
+    for stem_lower, fname in stem_best_file.items():
+        orig_stem = fname.rsplit(".", 1)[0]
+        if len(orig_stem) < 3 or orig_stem in _GENERIC_TIER_SOUND_STEMS:
+            continue
+        if stem_lower in name_lower and len(orig_stem) > len(best_stem):
+            best_stem = orig_stem
+            best_file = fname
+    return best_file
+
+
+def resolve_available_sound(
+    sound_file: str,
+    available_sounds: set[str] | None,
+) -> str:
+    """Resolve a requested sound filename against available audio files, supporting cross-format stem matching
+    (.mp3 <-> .wav <-> .ogg <-> .flac <-> .m4a etc.).
+    """
+    cleaned = normalize_sound_filename(sound_file)
+    if not cleaned:
+        return ""
+    if available_sounds is None:
+        return cleaned
+    matched = match_exact_sound_by_stem(cleaned, available_sounds)
+    if matched:
+        return matched
+    return match_exact_sound_by_stem("赛季通货.mp3", available_sounds)
 
 
 def sanitize_comment_text(text: str) -> str:
@@ -323,11 +444,10 @@ def format_rule_block(
     if play_effect:
         lines.append(f"    PlayEffect {play_effect}")
 
-    # Only emit CustomAlertSound on Show rules; validate against available sound files when provided
+    # Only emit CustomAlertSound on Show rules; validate & cross-format resolve against available sounds
     sound_file = normalize_sound_filename(str(st.get("sound_file") or ""))
     if sound_file and action != "Hide":
-        if available_sounds is not None and sound_file not in available_sounds:
-            sound_file = "赛季通货.mp3" if "赛季通货.mp3" in available_sounds else ""
+        sound_file = resolve_available_sound(sound_file, available_sounds)
         if sound_file:
             vol = int(st.get("sound_volume") or 300)
             prefix = (sound_prefix or SOUND_DIR_NAME).replace("\\", "/").strip("/")

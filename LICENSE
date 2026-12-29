@@ -5,19 +5,20 @@ Copyright (c) 2026 KaKa Filter (卡卡过滤). All Rights Reserved.
 中文许可条款（具有同等约束力）
 ================================================================================
 
-1. 授权范围（个人免费使用与学习）
-   本项目源代码公开，免费供个人玩家下载、本地运行、学习研究及个人自用修改。
+1. 授权范围（免费使用、修改与非盈利分发）
+   本项目开源免费，允许任何个人或社区在非商业、非盈利的前提下自由使用：
+   - 免费下载、本地运行、学习研究及修改本项目；
+   - 允许以非盈利方式免费分享、转载、打包或公开发布本项目（含原版或二次修改版）；
+   - 分发原版或修改版时，必须保持完全免费、保留本项目的版权标识与原作者署名、附带本 LICENSE 许可文件，并沿用同等非商业许可条款（若为修改版，请明确标明修改说明）。
 
-2. 严格禁止事项（未经作者明确书面授权）
-   本项目开源免费，严格禁止以下行为：
-   - 任何形式的商业使用、转卖盈利或收费分发；
-   - 未经授权的转载搬运、重新打包发布；
-   - 在任何公开平台（包括但不限于网盘、论坛、社群、代码托管平台、应用商店或视频/图文专栏）分发本项目原版或修改版；
-   - 移除或篡改本项目的版权标识、作者署名及本许可文件。
+2. 严格禁止事项（严禁商业使用与盈利）
+   未经项目作者明确书面授权，严格禁止以下行为：
+   - 任何形式的商业使用、转卖盈利或直接/变相收费分发（包括但不限于售卖本工具或过滤文件、打包进付费会员/付费社群/收费网盘/付费工具箱、或作为商业产品与盈利服务的一部分提供）；
+   - 移除或篡改本项目的版权标识、原作者署名及本许可文件。
 
-3. 商业及分发授权
-   如需商业使用、转载、重新打包发布或在公开平台分发修改版，请先取得项目作者的明确书面授权。
-   项目作者（著作权人）保留本项目（包括商业化、赞赏/会员服务及官方渠道发布等）的全部专有权利。
+3. 商业授权与权利保留
+   如需将本项目（原版或修改版）用于任何商业或盈利用途，请先取得项目作者的明确书面授权。
+   项目作者（著作权人）保留本项目（包括商业化及自愿赞赏等）的全部专有权利。
 
 4. 免责声明
    本项目按“现状”提供，不提供任何明示或暗示的担保。使用、修改、分发或运行本项目所产生的一切后果由使用者自行承担，项目作者不承担任何责任。
@@ -26,27 +27,31 @@ Copyright (c) 2026 KaKa Filter (卡卡过滤). All Rights Reserved.
 English License Terms
 ================================================================================
 
-1. Permitted Use
-   The source code of this project is publicly available free of charge solely
-   for personal, non-commercial use, local execution, personal study, and
-   private personal modification.
+1. Permitted Use & Non-Commercial Distribution
+   This project is publicly available free of charge for non-commercial use:
+   - You may freely download, run, study, and modify this project;
+   - You may freely share, repost, repackage, and publicly distribute the
+     original or modified versions strictly for non-commercial, non-profit
+     purposes, provided that you keep it completely free of charge, preserve
+     all copyright notices, original author attribution, and this LICENSE file,
+     and distribute under the same non-commercial terms (clearly noting any
+     modifications).
 
-2. Prohibited Actions (Without Prior Explicit Written Authorization)
+2. Prohibited Actions (Strictly Non-Commercial)
    Unless you have obtained prior explicit written authorization from the
    copyright holder (project author), you may NOT:
-   - Use, resell, monetize, or distribute this project (or generated outputs
-     bundled with this project) for any commercial or paid purpose;
-   - Repost, mirror, re-upload, or repackage this project for redistribution;
-   - Distribute the original or any modified version of this project on any
-     public platform;
-   - Remove or alter any copyright notices, attribution, or this LICENSE file.
+   - Use, resell, monetize, or distribute this project (original or modified,
+     or outputs bundled with it) for any commercial or profit-making purpose,
+     including paid downloads, paywalled memberships/groups, paid toolkits,
+     or commercial services;
+   - Remove or alter any copyright notices, original author attribution, or
+     this LICENSE file.
 
-3. Reservation of Rights
-   All rights not expressly granted herein — including all commercial,
-   monetization, sponsorship, and redistribution rights — are strictly reserved
-   by the copyright holder. To request commercial use, reposting, repackaging,
-   or public distribution of modified versions, please obtain explicit written
-   authorization from the project author first.
+3. Commercial Licensing & Reservation of Rights
+   All commercial and monetization rights are strictly reserved by the
+   copyright holder. To request permission for any commercial or profit-making
+   use, please obtain prior explicit written authorization from the project
+   author.
 
 4. Disclaimer of Warranty & Limitation of Liability
    THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR

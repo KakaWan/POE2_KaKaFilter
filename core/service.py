@@ -25,12 +25,14 @@ from .models import (
     BASE_TYPE_ALIASES,
     BRAND_NAME_ZH,
     BUILTIN_STAGE_IDS,
+    CATEGORY_DEFAULT_SOUNDS,
     DEFAULT_DATA_SOURCES,
     DEFAULT_PRICE_TIERS,
     DROPDOWN_OPTIONS,
     MAX_STAGES,
     PRICE_API_URL,
     SOUND_DIR_NAME,
+    VALUE_TIERED_VOICE_CATEGORIES,
     infer_poe2_item_class,
 )
 from .pricing import fetch_market_prices
@@ -255,6 +257,8 @@ class KaKaFilterService:
             },
             "sound_dir_name": SOUND_DIR_NAME,
             "sound_files": self.storage.list_sound_files(),
+            "category_default_sounds": CATEGORY_DEFAULT_SOUNDS,
+            "value_tiered_voice_categories": sorted(VALUE_TIERED_VOICE_CATEGORIES),
             "detected_dirs": self.storage.detect_poe2_filter_dirs(),
             "license_text": self.storage.load_license_text(),
         }

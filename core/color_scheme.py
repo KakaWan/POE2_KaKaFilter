@@ -441,14 +441,14 @@ _STYLES: dict[str, dict[str, Any]] = {
         "min_font": 40,
     },
     "cur_low": {
-        "text_color": "186 194 206",
-        "border_color": "86 94 108",
-        "background_color": "24 28 34 215",
+        "text_color": "255 244 214",
+        "border_color": "224 182 96",
+        "background_color": "56 44 28 242",
         "minimap_size": "",
         "minimap_color": "",
         "minimap_shape": "",
         "play_effect": "",
-        "min_font": 36,
+        "min_font": 40,
     },
 }
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 BRAND_NAME_ZH = "卡卡过滤"
 BRAND_NAME_EN = "KaKa Filter"
 SOUND_DIR_NAME = "卡卡音效"
+SUPPORTED_AUDIO_EXTENSIONS: tuple[str, ...] = (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".wma")
 PRICE_API_URL = "https://poecurrency.top/api/summary?version=2"
 TABLET_API_BASE = "http://125.122.32.215:2083"
 PRICE_COOLDOWN_SECONDS = 5
@@ -28,12 +29,15 @@ BASE_TYPE_ALIASES: dict[str, str] = {
     "Crimson Silver": "Sanguar Oil",
 }
 
+VOICE_LEVEL_OPTIONS: tuple[str, ...] = ("jackpot", "ultra", "high", "mid", "low")
+
 # Fixed POE2 filter dropdown options (prevents free-text typos in the UI)
 DROPDOWN_OPTIONS = {
     "actions": ["Show", "Hide"],
     "rule_price_modes": ["auto", "stage_default", "fixed_show", "fixed_hide"],
     "item_override_modes": ["auto", "fixed_show", "fixed_hide", "pin_tier"],
     "price_units": ["e", "c", "d"],
+    "voice_levels": list(VOICE_LEVEL_OPTIONS),
     "minimap_sizes": ["", "0", "1", "2"],
     "minimap_colors": [
         "",
@@ -185,9 +189,10 @@ DEFAULT_PRICE_TIERS = [
         "minimap_shape": "Star",
         "play_effect": "Red",
         "sound_mode": "keep",
-        "sound_file": "卡兰德的魔镜.mp3",
+        "voice_level": "jackpot",
+        "sound_file": "超高价值物品.mp3",
         "sound_volume": 300,
-        "disable_drop_sound": True,
+        "disable_drop_sound": False,
     },
     {
         "id": "tier_d30",
@@ -207,9 +212,10 @@ DEFAULT_PRICE_TIERS = [
         "minimap_shape": "Star",
         "play_effect": "Red",
         "sound_mode": "keep",
-        "sound_file": "辛格拉的发辫.mp3",
+        "voice_level": "jackpot",
+        "sound_file": "超高价值物品.mp3",
         "sound_volume": 300,
-        "disable_drop_sound": True,
+        "disable_drop_sound": False,
     },
     {
         "id": "tier_d10",
@@ -229,9 +235,10 @@ DEFAULT_PRICE_TIERS = [
         "minimap_shape": "Star",
         "play_effect": "Purple",
         "sound_mode": "keep",
-        "sound_file": "神圣石.mp3",
+        "voice_level": "ultra",
+        "sound_file": "高价值物品.mp3",
         "sound_volume": 300,
-        "disable_drop_sound": True,
+        "disable_drop_sound": False,
     },
     {
         "id": "tier_d1",
@@ -251,31 +258,10 @@ DEFAULT_PRICE_TIERS = [
         "minimap_shape": "Star",
         "play_effect": "Yellow",
         "sound_mode": "keep",
-        "sound_file": "神圣石.mp3",
+        "voice_level": "high",
+        "sound_file": "有价值物品.mp3",
         "sound_volume": 300,
-        "disable_drop_sound": True,
-    },
-    {
-        "id": "tier_c5",
-        "name_zh": "五混沌·次神圣青碧 (>=5C)",
-        "name_en": "5+ Chaos Vivid Cyan",
-        "min_value": 5.0,
-        "unit": "c",
-        "max_value": None,
-        "max_unit": "d",
-        "action": "Show",
-        "text_color": "255 255 255",
-        "border_color": "155 255 250",
-        "background_color": "0 148 188 255",
-        "font_size": 44,
-        "minimap_size": "0",
-        "minimap_color": "Cyan",
-        "minimap_shape": "Star",
-        "play_effect": "Cyan",
-        "sound_mode": "keep",
-        "sound_file": "混沌石.mp3",
-        "sound_volume": 300,
-        "disable_drop_sound": True,
+        "disable_drop_sound": False,
     },
     {
         "id": "tier_c1",
@@ -295,79 +281,151 @@ DEFAULT_PRICE_TIERS = [
         "minimap_shape": "Star",
         "play_effect": "Blue",
         "sound_mode": "keep",
-        "sound_file": "混沌石.mp3",
+        "voice_level": "mid",
+        "sound_file": "有你想要的东西.mp3",
         "sound_volume": 300,
-        "disable_drop_sound": True,
-    },
-    {
-        "id": "tier_e1",
-        "name_zh": "一崇高·暖琥珀橙 (>=1E)",
-        "name_en": "1+ Exalted Warm Amber",
-        "min_value": 1.0,
-        "unit": "e",
-        "max_value": None,
-        "max_unit": "c",
-        "action": "Show",
-        "text_color": "255 245 220",
-        "border_color": "248 164 68",
-        "background_color": "128 68 18 248",
-        "font_size": 40,
-        "minimap_size": "1",
-        "minimap_color": "Orange",
-        "minimap_shape": "Circle",
-        "play_effect": "Orange Temp",
-        "sound_mode": "keep",
-        "sound_file": "崇高石.mp3",
-        "sound_volume": 260,
-        "disable_drop_sound": True,
+        "disable_drop_sound": False,
     },
     {
         "id": "tier_low",
-        "name_zh": "低价档 (<1E)",
-        "name_en": "Below 1 Exalted",
+        "name_zh": "低价档 (<1C)",
+        "name_en": "Below 1 Chaos",
         "min_value": 0.0,
         "unit": "e",
         "max_value": None,
         "max_unit": "e",
         "action": "Show",
-        "text_color": "186 194 206",
-        "border_color": "86 94 108",
-        "background_color": "24 28 34 215",
-        "font_size": 36,
+        "text_color": "255 244 214",
+        "border_color": "224 182 96",
+        "background_color": "56 44 28 242",
+        "font_size": 40,
         "minimap_size": "",
         "minimap_color": "",
         "minimap_shape": "",
         "play_effect": "",
-        "sound_mode": "none",
+        "sound_mode": "keep",
+        "voice_level": "low",
         "sound_file": "",
-        "sound_volume": 0,
+        "sound_volume": 300,
         "disable_drop_sound": False,
     },
 ]
 
-# Category-level fallback alert sounds (files inside 卡卡音效/) for newly listed market items
+# Core crafting / quality / socket / temple / splinter currencies that follow Jianxin's
+# stage-aware rules (prominent highlight + minimap + beam + voice in Campaign/Endgame/Late,
+# progressively hidden in Speed/MF) instead of being weakened into <1C tier_low.
+STAGE_AWARE_UTILITY_CURRENCY_BASETYPES: frozenset[str] = frozenset(
+    {
+        # Core crafting & utility orbs
+        "Orb of Chance",
+        "Orb of Alchemy",
+        "Vaal Orb",
+        "Exalted Orb",
+        "Greater Exalted Orb",
+        "Perfect Orb of Transmutation",
+        "Greater Regal Orb",
+        "Greater Orb of Augmentation",
+        "Greater Orb of Transmutation",
+        "Regal Orb",
+        "Greater Jeweller's Orb",
+        "Lesser Jeweller's Orb",
+        "Artificer's Orb",
+        "Arcanist's Etcher",
+        "Gemcutter's Prism",
+        "Glassblower's Bauble",
+        "Armourer's Scrap",
+        "Blacksmith's Whetstone",
+        # Vaal / Temple currencies (神庙)
+        "Vaal Cultivation Orb",
+        "Core Destabiliser",
+        "Vaal Catalysing Infuser",
+        "Vaal Armourer's Infuser",
+        "Vaal Blacksmith's Infuser",
+        "Vaal Arcanist's Infuser",
+        "Ancient Infuser",
+        "Architect's Orb",
+        "Orb of Extraction",
+        "Crystallised Corruption",
+        "Vaal Siphoner",
+        # Functional splinters, fragments & Verisium
+        "Simulacrum Splinter",
+        "Breach Splinter",
+        "Call of the Shadows",
+        "Verisium",
+    }
+)
+
+# Multi-BaseType built-in rules whose items also follow Jianxin's stage-aware highlight rules
+STAGE_AWARE_UTILITY_RULE_IDS: frozenset[str] = frozenset(
+    {
+        "rule_0003",  # 赛季通货
+        "rule_0121",  # 溶剂
+        "rule_0125",  # 传奇维金(高阶)
+        "rule_0126",  # 传奇维金(常规)
+        "rule_0127",  # 卓越维金
+    }
+)
+
+# Track-A: 12 collective material families whose voice is 100% synchronized with live Price Tiers
+# (5-tier unified scheme: jackpot=极品* / ultra=超级* / high=高价* / mid=优质* / low=基础*).
+# Items in these categories no longer depend on static third-party 4-tier lists, so visual tier
+# and spoken voice level stay 100% aligned across market swings and future leagues.
+VALUE_TIERED_VOICE_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "精华",
+        "符文",
+        "凝视",
+        "渡鸦之触",
+        "灵核",
+        "圣典",
+        "雕像",
+        "预兆",
+        "液化情感",
+        "催化剂",
+        "深渊通货",
+        "血脉辅助宝石",
+        "合金通货",
+        "星辉矿石",
+        "征服者通货",
+    }
+)
+
+
+def _make_5tier_sounds(stem: str) -> dict[str, str]:
+    return {
+        "jackpot": f"极品{stem}.mp3",
+        "ultra": f"超级{stem}.mp3",
+        "high": f"高价{stem}.mp3",
+        "mid": f"优质{stem}.mp3",
+        "low": f"{stem}.mp3",
+    }
+
+
+# Unified 5-tier category sound matrix (files inside 卡卡音效/).
+# Note: "通货仓库" is intentionally omitted so unknown/new currencies without an exact item-name
+# sound fall back to the price tier's value voice (超高价值物品/高价值物品/有价值物品/有你想要的东西)
+# rather than falsely announcing "神圣石".
 CATEGORY_DEFAULT_SOUNDS: dict[str, dict[str, str]] = {
-    "通货仓库": {"high": "神圣石.mp3", "mid": "混沌石.mp3", "low": "崇高石.mp3"},
-    "催化剂": {"high": "超级催化剂.mp3", "mid": "高级催化剂.mp3", "low": "催化剂.mp3"},
-    "先驱徽记": {"high": "传奇先驱石板.mp3", "mid": "先驱石板.mp3", "low": "先驱石板.mp3"},
-    "凝视": {"high": "超级符文.mp3", "mid": "高级符文.mp3", "low": "符文.mp3"},
-    "合金通货": {"high": "超级合金.mp3", "mid": "合金.mp3", "low": "合金.mp3"},
-    "圣典": {"high": "巨灵币.mp3", "mid": "巨灵币.mp3", "low": "巨灵币.mp3"},
-    "地图碎片": {"high": "裂隙碎片.mp3", "mid": "裂隙碎片.mp3", "low": "裂隙碎片.mp3"},
-    "征服者通货": {"high": "赛季通货.mp3", "mid": "赛季通货.mp3", "low": "赛季通货.mp3"},
-    "星辉矿石": {"high": "星辉矿石.mp3", "mid": "星辉矿石.mp3", "low": "星辉矿石.mp3"},
-    "液化情感": {"high": "超级液化情感.mp3", "mid": "高级液化情感.mp3", "low": "液化情感.mp3"},
-    "深渊通货": {"high": "超级骨骸.mp3", "mid": "高级骨骸.mp3", "low": "骨骸.mp3"},
-    "渡鸦之触": {"high": "超级符文.mp3", "mid": "高级符文.mp3", "low": "符文.mp3"},
-    "溶剂": {"high": "赛季通货.mp3", "mid": "赛季通货.mp3", "low": "赛季通货.mp3"},
-    "灵核": {"high": "超级灵核.mp3", "mid": "高级灵核.mp3", "low": "灵核.mp3"},
-    "神庙通货": {"high": "赛季通货.mp3", "mid": "赛季通货.mp3", "low": "赛季通货.mp3"},
-    "秘术溶剂": {"high": "赛季通货.mp3", "mid": "赛季通货.mp3", "low": "赛季通货.mp3"},
-    "符文": {"high": "超级符文.mp3", "mid": "高级符文.mp3", "low": "符文.mp3"},
-    "精华": {"high": "超级精华.mp3", "mid": "高级精华.mp3", "low": "精华.mp3"},
-    "血脉辅助宝石": {"high": "超级血脉宝石.mp3", "mid": "高级血脉宝石.mp3", "low": "血脉宝石.mp3"},
-    "雕像": {"high": "超级雕像.mp3", "mid": "高级雕像.mp3", "low": "雕像.mp3"},
-    "预兆": {"high": "超级预兆.mp3", "mid": "高级预兆.mp3", "low": "预兆.mp3"},
+    "催化剂": _make_5tier_sounds("催化剂"),
+    "先驱徽记": {"jackpot": "传奇先驱石板.mp3", "ultra": "传奇先驱石板.mp3", "high": "传奇先驱石板.mp3", "mid": "先驱石板.mp3", "low": "先驱石板.mp3"},
+    "凝视": _make_5tier_sounds("符文"),
+    "合金通货": _make_5tier_sounds("合金"),
+    "圣典": _make_5tier_sounds("灵核"),
+    "地图碎片": {"jackpot": "裂隙碎片.mp3", "ultra": "裂隙碎片.mp3", "high": "裂隙碎片.mp3", "mid": "裂隙碎片.mp3", "low": "裂隙碎片.mp3"},
+    "征服者通货": _make_5tier_sounds("赛季通货"),
+    "星辉矿石": _make_5tier_sounds("星辉矿石"),
+    "液化情感": _make_5tier_sounds("液化情感"),
+    "深渊通货": _make_5tier_sounds("骨骸"),
+    "渡鸦之触": _make_5tier_sounds("符文"),
+    "溶剂": {"jackpot": "完美溶剂.mp3", "ultra": "完美溶剂.mp3", "high": "完美溶剂.mp3", "mid": "溶剂.mp3", "low": "溶剂.mp3"},
+    "灵核": _make_5tier_sounds("灵核"),
+    "神庙通货": _make_5tier_sounds("赛季通货"),
+    "秘术溶剂": {"jackpot": "秘术溶剂.mp3", "ultra": "秘术溶剂.mp3", "high": "秘术溶剂.mp3", "mid": "秘术溶剂.mp3", "low": "秘术溶剂.mp3"},
+    "符文": _make_5tier_sounds("符文"),
+    "精华": _make_5tier_sounds("精华"),
+    "血脉辅助宝石": _make_5tier_sounds("血脉宝石"),
+    "雕像": _make_5tier_sounds("雕像"),
+    "预兆": _make_5tier_sounds("预兆"),
 }
 
 def infer_poe2_item_class(engname: str, category: str = "") -> str:

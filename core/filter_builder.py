@@ -9,16 +9,27 @@ import time
 from collections import defaultdict
 from typing import Any
 
-from .filter_parser import format_rule_block, normalize_sound_filename
+from .filter_parser import (
+    format_rule_block,
+    match_sound_for_item_name,
+    normalize_sound_filename,
+)
 from .models import (
     BRAND_NAME_ZH,
     CATEGORY_DEFAULT_SOUNDS,
     SOUND_DIR_NAME,
+    SUPPORTED_AUDIO_EXTENSIONS,
+    VALUE_TIERED_VOICE_CATEGORIES,
+    VOICE_LEVEL_OPTIONS,
     infer_poe2_item_class,
 )
 from .tablets import is_valid_poe_mod_name
 
 _TRIVIAL_STACK1_RE = re.compile(r"^StackSize\s*>=\s*1$", re.IGNORECASE)
+_SYNTHETIC_LEVEL_GEM_RE = re.compile(
+    r"^Uncut\s+(?:Skill|Spirit|Support)\s+Gem\s*\(Level\s+\d+\)$",
+    re.IGNORECASE,
+)
 _RARITY_ORDER = ("Normal", "Magic", "Rare", "Unique")
 _RARITY_OP_RE = re.compile(r"^Rarity\s*(>=|<=|==|=|>|<)\s*(Normal|Magic|Rare|Unique)$", re.IGNORECASE)
 _NUMERIC_COND_KEYS = {
@@ -385,33 +396,220 @@ def _build_base_sound_map(rules: list[dict[str, Any]]) -> dict[str, str]:
     return sound_map
 
 
+def _build_base_sound_patterns(
+    rules: list[dict[str, Any]],
+) -> list[tuple[str, tuple[str, ...], str]]:
+    """Extract Jianxin non-exact substring BaseType patterns (e.g. 'Perfect ', 'Warding Rune of ', 'Soul Core of ').
+
+    Preserves rule order and optional Class filters so patterns like `Class == "Augment" + BaseType "Perfect "`
+    match `Perfect Adept Rune` -> `稀有符文.mp3` without colliding with `Perfect Chaos Orb` or `Perfect Essence`.
+    """
+    patterns: list[tuple[str, tuple[str, ...], str]] = []
+    for r in rules:
+        if r.get("base_type_exact"):
+            continue
+        sf = normalize_sound_filename(str(r.get("sound_file") or ""))
+        if not sf:
+            continue
+        classes = tuple(str(c).strip().lower() for c in (r.get("classes") or []) if str(c).strip())
+        for bt in r.get("base_types") or []:
+            if isinstance(bt, str) and (bt.endswith(" ") or bt.startswith(" ")):
+                patterns.append((bt, classes, sf))
+    return patterns
+
+
+def _resolve_tier_voice_level(tier: dict[str, Any] | None, tier_index: int) -> str:
+    """Resolve the unified 5-tier voice level ('jackpot' | 'ultra' | 'high' | 'mid' | 'low') for a price tier."""
+    if tier:
+        raw = str(tier.get("voice_level") or "").strip().lower()
+        if raw in VOICE_LEVEL_OPTIONS:
+            return raw
+        tid = str(tier.get("id") or "").strip()
+        if tid in ("tier_d100", "tier_d30"):
+            return "jackpot"
+        if tid == "tier_d10":
+            return "ultra"
+        if tid == "tier_d1":
+            return "high"
+        if tid == "tier_c1":
+            return "mid"
+        if tid == "tier_low":
+            return "low"
+    if tier_index <= 1:
+        return "jackpot"
+    if tier_index == 2:
+        return "ultra"
+    if tier_index == 3:
+        return "high"
+    if tier_index == 4:
+        return "mid"
+    return "low"
+
+
+def _category_tier_sound(cat_sounds: dict[str, str] | None, voice_level: str) -> str:
+    """Resolve the 5-tier category sound for a given voice_level."""
+    if not cat_sounds:
+        return ""
+    if voice_level in cat_sounds and cat_sounds[voice_level]:
+        return cat_sounds[voice_level]
+    for fb in ("jackpot", "ultra", "high", "mid", "low"):
+        if cat_sounds.get(fb):
+            return cat_sounds[fb]
+    return ""
+
+
+def _pick_higher_family_sound(
+    primary_sound: str,
+    candidate_sound: str,
+    cat_sounds: dict[str, str] | None,
+) -> str:
+    """When both sounds belong to the same 5-tier category family, keep the higher-tier voice."""
+    if not cat_sounds or not primary_sound or not candidate_sound:
+        return primary_sound or candidate_sound
+    rank_by_stem: dict[str, int] = {}
+    for rank, key in enumerate(("low", "mid", "high", "ultra", "jackpot")):
+        fname = cat_sounds.get(key) or ""
+        if fname:
+            stem = fname.rsplit(".", 1)[0].lower()
+            rank_by_stem[stem] = max(rank_by_stem.get(stem, -1), rank)
+    p_stem = primary_sound.rsplit(".", 1)[0].lower()
+    c_stem = candidate_sound.rsplit(".", 1)[0].lower()
+    if p_stem in rank_by_stem and c_stem in rank_by_stem:
+        return candidate_sound if rank_by_stem[c_stem] > rank_by_stem[p_stem] else primary_sound
+    return primary_sound
+
+
+def _match_base_sound_pattern(
+    eng: str,
+    item_class: str,
+    patterns: list[tuple[str, tuple[str, ...], str]] | None,
+) -> str:
+    """Match an item engname against Jianxin's ordered substring BaseType rules."""
+    if not eng or not patterns:
+        return ""
+    cls_l = (item_class or "").strip().lower()
+    for pat, rule_classes, sf in patterns:
+        if pat not in eng:
+            continue
+        if rule_classes and cls_l and cls_l not in rule_classes:
+            continue
+        return sf
+    return ""
+
+
+def _apply_market_item_minimap(
+    style: dict[str, Any],
+    item_override: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Apply per-item minimap icon override onto a style dict if explicitly enabled."""
+    if not item_override or not item_override.get("minimap_override"):
+        return style
+    raw_sz = item_override.get("minimap_size")
+    sz = "" if raw_sz is None else str(raw_sz).strip()
+    style["minimap_size"] = sz
+    style["minimap_color"] = str(item_override.get("minimap_color") or "").strip() if sz else ""
+    style["minimap_shape"] = str(item_override.get("minimap_shape") or "").strip() if sz else ""
+    return style
+
+
 def _pick_sound_for_item(
     item: dict[str, Any],
     tier: dict[str, Any],
     base_sound_map: dict[str, str],
     tier_index: int,
+    available_sounds: set[str] | None = None,
+    item_override: dict[str, Any] | None = None,
+    base_sound_patterns: list[tuple[str, tuple[str, ...], str]] | None = None,
 ) -> tuple[str, int]:
-    """Resolve the alert sound file and volume for a dynamic price-tiered item."""
+    """Resolve the alert sound file and volume for a dynamic price-tiered or pinned market item.
+
+    Priority order:
+      1. Explicit per-item sound override (item_override.sound_mode == "none" | "custom")
+      2. Price tier explicit mode ("none" -> mute; "custom" -> unified tier voice)
+      3. Item-first automatic matching (when tier.sound_mode == "keep"):
+         3A. Direct item Chinese name stem match against available audio files
+             (e.g. '神圣石' -> '神圣石.mp3/.wav', '萃取石' -> '萃取石.mp3')
+         3B. Curated base rule sound map (base_sound_map[engname])
+         3C. Specific item-name family match against available audio files
+             (e.g. '阿兹莫里圣物厅钥匙' -> '圣物厅钥匙.mp3', '未切割精魂宝石 (8级)' -> '精魂宝石.mp3')
+         3D. Category default fallback (CATEGORY_DEFAULT_SOUNDS[category])
+         3E. Price tier fallback sound (超高价值物品 / 高价值物品 / 有价值物品 / 有你想要的东西)
+    """
+    default_vol = int(tier.get("sound_volume") or 300) or 300
+
+    # 1. Explicit per-item sound override (highest priority)
+    if item_override:
+        ov_mode = str(item_override.get("sound_mode") or "auto").lower()
+        if ov_mode == "none":
+            return "", 0
+        if ov_mode == "custom":
+            ov_file = normalize_sound_filename(str(item_override.get("sound_file") or ""))
+            if not ov_file:
+                return "", 0
+            ov_vol = int(item_override.get("sound_volume") or default_vol)
+            return ov_file, ov_vol
+
+    # 2. Tier-level explicit mode
     sound_mode = str(tier.get("sound_mode") or "keep").lower()
     if sound_mode == "none":
         return "", 0
     if sound_mode == "custom":
-        return normalize_sound_filename(str(tier.get("sound_file") or "")), int(tier.get("sound_volume") or 300)
+        return normalize_sound_filename(str(tier.get("sound_file") or "")), default_vol
 
-    # sound_mode == "keep": prefer item's own sound -> category fallback -> tier default sound
+    # 3A. Direct match by item's Chinese display name (exact or stripped of trailing level tag).
+    # Preserves Track-B standalone item voices (神圣石 / 卡兰德的魔镜 / 萃取石 / 神圣之花 / 破损三耀之火 etc.).
+    # For Track-A value-tiered categories, skip if the matched stem is just the bare low-tier category name
+    # (e.g. '星辉矿石') so high-priced items properly receive '优质/高价/超级/极品星辉矿石'.
     eng = item["engname"]
+    cat = item.get("category", "")
+    cat_sounds = CATEGORY_DEFAULT_SOUNDS.get(cat)
+    voice_level = _resolve_tier_voice_level(tier, tier_index)
+    tier_cat_sound = _category_tier_sound(cat_sounds, voice_level)
+    is_value_tiered_cat = cat in VALUE_TIERED_VOICE_CATEGORIES
+
+    item_name = str(item.get("item_name") or "").strip()
+    if item_name and available_sounds:
+        direct_match = match_sound_for_item_name(item_name, available_sounds, allow_substring=False)
+        if direct_match:
+            low_stem = cat_sounds["low"].rsplit(".", 1)[0].lower() if cat_sounds and cat_sounds.get("low") else ""
+            dir_stem = direct_match.rsplit(".", 1)[0].lower()
+            if not (is_value_tiered_cat and low_stem and dir_stem == low_stem):
+                return direct_match, default_vol
+
+    # 3B. Track-A: Unified 5-tier live-price-driven category voice (极品/超级/高价/优质/基础) for the
+    # 12 collective material families (精华/符文/灵核/雕像/预兆/液化情感/催化剂/骨骸/血脉宝石/合金/星辉矿石/赛季通货).
+    # Audio level and visual Price Tier stay 100% synchronized without static third-party tier drift!
+    if is_value_tiered_cat and tier_cat_sound:
+        return tier_cat_sound, default_vol
+
+    # 3C. Track-B: Non-value-tiered categories (通货仓库 / 地图碎片 / 神庙通货 / 溶剂 / 先驱徽记等)
+    # check curated base rule sound map + substring pattern + item-name family match.
     if eng in base_sound_map:
-        return base_sound_map[eng], int(tier.get("sound_volume") or 300)
+        return base_sound_map[eng], default_vol
 
-    cat_sounds = CATEGORY_DEFAULT_SOUNDS.get(item.get("category", ""))
-    if cat_sounds:
-        if tier_index <= 1:
-            return cat_sounds["high"], int(tier.get("sound_volume") or 300)
-        if tier_index == 2:
-            return cat_sounds["mid"], int(tier.get("sound_volume") or 300)
-        return cat_sounds["low"], int(tier.get("sound_volume") or 300)
+    if base_sound_patterns:
+        item_cls = infer_poe2_item_class(eng, cat) or ""
+        pat_sound = _match_base_sound_pattern(eng, item_cls, base_sound_patterns)
+        if pat_sound:
+            return _pick_higher_family_sound(pat_sound, tier_cat_sound, cat_sounds), default_vol
 
-    return normalize_sound_filename(str(tier.get("sound_file") or "")), int(tier.get("sound_volume") or 300)
+    if item_name and available_sounds:
+        family_match = match_sound_for_item_name(item_name, available_sounds, allow_substring=True)
+        if family_match:
+            low_stem = cat_sounds["low"].rsplit(".", 1)[0].lower() if cat_sounds and cat_sounds.get("low") else ""
+            fam_stem = family_match.rsplit(".", 1)[0].lower()
+            if not (cat_sounds and voice_level != "low" and low_stem and fam_stem == low_stem and cat_sounds.get("mid") != cat_sounds.get("low")):
+                return family_match, default_vol
+
+    # 3D. Category default sound fallback for Track-B unlisted items
+    if tier_cat_sound:
+        return tier_cat_sound, default_vol
+
+    # 3E. Price-tier fallback sound (超高价值物品 / 高价值物品 / 有价值物品 / 有你想要的东西; "" on tier_low)
+    tier_fallback = normalize_sound_filename(str(tier.get("sound_file") or ""))
+    if not tier_fallback:
+        return "", 0
+    return tier_fallback, default_vol
 
 
 def _format_price_label(item: dict[str, Any]) -> str:
@@ -647,7 +845,7 @@ def _build_tablet_section_blocks(
                             "Identified True",
                             f"HasExplicitMod {quoted_mods}",
                         ],
-                        style=_style_for_tier(tier, "传奇先驱石板.mp3"),
+                        style=_style_for_tier(tier, "先驱石板.mp3"),
                         sound_prefix=sound_prefix,
                         available_sounds=available_sounds,
                     )
@@ -751,6 +949,7 @@ def build_stage_filter_text(
     tier_by_id = {t["id"]: t for t in sorted_tiers}
     tier_rank = {t["id"]: idx for idx, t in enumerate(sorted_tiers)}
     base_sound_map = _build_base_sound_map(rules)
+    base_sound_patterns = _build_base_sound_patterns(rules)
 
     market_items: list[dict[str, Any]] = (price_snapshot or {}).get("items") or []
     market_by_eng = {it["engname"]: it for it in market_items}
@@ -832,8 +1031,16 @@ def build_stage_filter_text(
         chosen_tier_id = ov.get("tier_id") or (sorted_tiers[min(2, len(sorted_tiers) - 1)]["id"] if sorted_tiers else "")
         tier = tier_by_id.get(chosen_tier_id) or (sorted_tiers[0] if sorted_tiers else {})
         t_idx = tier_rank.get(tier.get("id", ""), 1)
-        sf, sv = _pick_sound_for_item(item, tier, base_sound_map, t_idx)
-        style = dict(tier)
+        sf, sv = _pick_sound_for_item(
+            item,
+            tier,
+            base_sound_map,
+            t_idx,
+            available_sounds=available_sounds,
+            item_override=ov,
+            base_sound_patterns=base_sound_patterns,
+        )
+        style = _apply_market_item_minimap(dict(tier), ov)
         style["sound_file"] = sf
         style["sound_volume"] = sv
         label_prefix = "[固定档位]" if mode == "pin_tier" else "[固定显示]"
@@ -864,11 +1071,18 @@ def build_stage_filter_text(
     locked_by_rule: set[str] = set()
     priority_blocks: list[str] = []
 
-    def _emit_priority_rule(r: dict[str, Any], action: str, tag: str, lock_basetypes: bool) -> None:
+    def _emit_priority_rule(
+        r: dict[str, Any],
+        action: str,
+        tag: str,
+        lock_basetypes: bool,
+        skip_locked: bool = False,
+    ) -> None:
         stage_conds = (r.get("stage_conditions") or {}).get(stage_id, r.get("extra_conditions") or [])
         if _is_empty_custom_rule(r, stage_conds):
             priority_base_ids.add(r["id"])
             return
+        excluded_bts = (handled_engnames | locked_by_rule) if skip_locked else handled_engnames
         cond_rows = r.get("condition_rows")
         if isinstance(cond_rows, list) and cond_rows:
             branches = compile_condition_rows_to_branches(cond_rows)
@@ -877,10 +1091,13 @@ def build_stage_filter_text(
                 return
             priority_base_ids.add(r["id"])
             for b_idx, br in enumerate(branches):
-                br_bts = [bt for bt in br["base_types"] if bt not in handled_engnames]
-                if br["base_types"] and not br_bts and not br["classes"] and not _has_meaningful_special_conditions(br["extra_conditions"]):
+                orig_br_bts = br["base_types"] or []
+                br_bts = [bt for bt in orig_br_bts if bt not in excluded_bts]
+                # CRITICAL: If a branch explicitly targeted BaseTypes and all of them were excluded,
+                # NEVER emit a Class-only wildcard block (which would match the entire Class!).
+                if orig_br_bts and not br_bts:
                     continue
-                if lock_basetypes:
+                if lock_basetypes and not _has_meaningful_special_conditions(br["extra_conditions"]):
                     for bt in br_bts:
                         locked_by_rule.add(bt)
                 stats["base_rules"] += 1
@@ -900,13 +1117,17 @@ def build_stage_filter_text(
                 )
             return
 
-        bts = [bt for bt in (r.get("base_types") or []) if bt not in handled_engnames]
+        orig_bts = r.get("base_types") or []
+        bts = [bt for bt in orig_bts if bt not in excluded_bts]
         classes = r.get("classes") or []
-        if (r.get("base_types") or []) and not bts and not classes and not _has_meaningful_special_conditions(stage_conds):
-            # All BaseTypes in this rule were already handled by higher-priority Layer 1 single-item locks
+        # CRITICAL: If a rule targeted specific BaseTypes and all were excluded by higher-priority locks,
+        # NEVER emit it with only `Class ...` (e.g., turning Scroll of Wisdom Hide into Hide all Stackable Currency!).
+        if orig_bts and not bts:
             priority_base_ids.add(r["id"])
             return
-        if lock_basetypes:
+        # Only unconditional rules cover 100% of a BaseType; conditional rules (e.g. AreaLevel < 25)
+        # must NOT lock the BaseType against their own fallback rule below!
+        if lock_basetypes and not _has_meaningful_special_conditions(stage_conds):
             for bt in bts:
                 locked_by_rule.add(bt)
         priority_base_ids.add(r["id"])
@@ -914,6 +1135,22 @@ def build_stage_filter_text(
         use_exact = bool(r.get("base_type_exact")) or (
             bool(bts) and all(bt in market_by_eng for bt in bts)
         )
+        style_for_block = dict(r)
+        # If this is a single-item rule and the user set a per-item sound or minimap override
+        # in the Market tab (mode == "auto"), apply those overrides cleanly onto the rule style.
+        if len(bts) == 1 and bts[0] in item_overrides:
+            ov_single = item_overrides[bts[0]] or {}
+            if str(ov_single.get("mode") or "auto") == "auto":
+                style_for_block = _apply_market_item_minimap(style_for_block, ov_single)
+                ov_sm = str(ov_single.get("sound_mode") or "auto").lower()
+                if ov_sm == "none":
+                    style_for_block["sound_file"] = ""
+                    style_for_block["sound_volume"] = 0
+                elif ov_sm == "custom":
+                    ov_sf = normalize_sound_filename(str(ov_single.get("sound_file") or ""))
+                    style_for_block["sound_file"] = ov_sf
+                    style_for_block["sound_volume"] = int(ov_single.get("sound_volume") or 300) if ov_sf else 0
+
         cond_sets = _expand_rule_rarity_condition_sets(r, stage_conds)
         for c_idx, c_list in enumerate(cond_sets):
             suffix = f" ({c_idx + 1}/{len(cond_sets)})" if len(cond_sets) > 1 else ""
@@ -925,7 +1162,7 @@ def build_stage_filter_text(
                     base_types=bts,
                     base_type_exact=use_exact,
                     extra_conditions=c_list,
-                    style=r,
+                    style=style_for_block,
                     sound_prefix=sound_prefix,
                     available_sounds=available_sounds,
                 )
@@ -939,24 +1176,8 @@ def build_stage_filter_text(
         elif pm == "fixed_hide":
             _emit_priority_rule(r, "Hide", "[固定规则] ", lock_basetypes=True)
 
-    # 2B: Market-linked rules explicitly switched to stage_default (user wants stage switches, not dynamic pricing)
-    for r in rules:
-        if r["id"] in priority_base_ids:
-            continue
-        pm = r.get("price_mode", "stage_default")
-        if pm == "stage_default":
-            rule_bts = list(r.get("base_types") or [])
-            if isinstance(r.get("condition_rows"), list) and r.get("condition_rows"):
-                for br in compile_condition_rows_to_branches(r.get("condition_rows")):
-                    rule_bts.extend(br.get("base_types") or [])
-            touches_market = bool(r.get("is_market_linked")) or (
-                bool(rule_bts) and all(bt in market_by_eng for bt in rule_bts)
-            )
-            if touches_market:
-                act = (r.get("stage_actions") or {}).get(stage_id, r.get("action", "Show"))
-                _emit_priority_rule(r, act, "[按阶段规则] ", lock_basetypes=True)
-
-    # 2C: Special-condition stack rules (e.g. StackSize >= 3 Exalted Orb)
+    # 2B: Special-condition stack rules (e.g. StackSize >= 3 Exalted Orb in MF) MUST precede
+    # unconditional stage_default Hide rules for the same BaseType!
     for r in rules:
         if r["id"] in priority_base_ids:
             continue
@@ -974,6 +1195,24 @@ def build_stage_filter_text(
             act = (r.get("stage_actions") or {}).get(stage_id, r.get("action", "Show"))
             _emit_priority_rule(r, act, "[堆叠优先] ", lock_basetypes=False)
 
+    # 2C: Market-linked rules explicitly set to stage_default (Jianxin stage-aware core currencies
+    # like 点金石/瓦尔宝珠/崇高石/工匠石/棱镜, or user-detached rules)
+    for r in rules:
+        if r["id"] in priority_base_ids:
+            continue
+        pm = r.get("price_mode", "stage_default")
+        if pm == "stage_default":
+            rule_bts = list(r.get("base_types") or [])
+            if isinstance(r.get("condition_rows"), list) and r.get("condition_rows"):
+                for br in compile_condition_rows_to_branches(r.get("condition_rows")):
+                    rule_bts.extend(br.get("base_types") or [])
+            touches_market = bool(r.get("is_market_linked")) or (
+                bool(rule_bts) and all(bt in market_by_eng for bt in rule_bts)
+            )
+            if touches_market:
+                act = (r.get("stage_actions") or {}).get(stage_id, r.get("action", "Show"))
+                _emit_priority_rule(r, act, "[按阶段规则] ", lock_basetypes=True, skip_locked=True)
+
     if priority_blocks:
         out.append("# -------------------------- 固定规则与优先规则 (按优先级生效，无冲突) -------------------------- #")
         out.append("")
@@ -986,14 +1225,18 @@ def build_stage_filter_text(
     # ------------------------------------------------------------------
     covered_by_dynamic: set[str] = set(handled_engnames) | set(locked_by_rule)
     if market_items and sorted_tiers:
-        # Group: (tier_id, action, sound_file, sound_volume) -> list of items
-        grouped_show: dict[tuple[str, str, int], list[dict[str, Any]]] = defaultdict(list)
-        standalone_new_items: list[tuple[dict[str, Any], dict[str, Any], str, int]] = []
+        # Group: (tier_id, sound_file, sound_volume, mm_size, mm_color, mm_shape) -> list of items
+        grouped_show: dict[tuple[str, str, int, str, str, str], list[dict[str, Any]]] = defaultdict(list)
+        standalone_new_items: list[tuple[dict[str, Any], dict[str, Any], str, int, dict[str, Any] | None]] = []
         hidden_items: list[dict[str, Any]] = []
 
         for item in market_items:
             eng = item["engname"]
             if eng in handled_engnames or eng in locked_by_rule:
+                continue
+            # Skip synthetic "(Level N)" Uncut Gem entries from market snapshots — in POE2 the real
+            # BaseType is "Uncut Skill/Spirit/Support Gem" + ItemLevel, already handled by base gem rules!
+            if _SYNTHETIC_LEVEL_GEM_RE.match(eng):
                 continue
             price_e = item.get("price_e")
             price_d = item.get("price_d")
@@ -1009,30 +1252,44 @@ def build_stage_filter_text(
                     covered_by_dynamic.add(eng)
                     continue
                 # When hide_below_min is False (e.g. Endgame stage), do NOT skip dynamic pricing:
-                # let low-value items fall through to their matching price tier (e.g. tier_low <1E)
+                # let low-value items fall through to their matching price tier (e.g. tier_low <1C)
                 # so user edits to tier_low take effect cleanly!
 
             tier = resolve_item_tier(item, sorted_tiers, divine_rate, chaos_rate)
             if tier is None:
                 continue
 
+            ov = item_overrides.get(eng)
             t_idx = tier_rank.get(tier["id"], 0)
-            sf, sv = _pick_sound_for_item(item, tier, base_sound_map, t_idx)
+            sf, sv = _pick_sound_for_item(
+                item,
+                tier,
+                base_sound_map,
+                t_idx,
+                available_sounds=available_sounds,
+                item_override=ov,
+                base_sound_patterns=base_sound_patterns,
+            )
+            eff_style = _apply_market_item_minimap(dict(tier), ov)
+            mm_size = "" if eff_style.get("minimap_size") is None else str(eff_style.get("minimap_size"))
+            mm_color = str(eff_style.get("minimap_color") or "") if mm_size else ""
+            mm_shape = str(eff_style.get("minimap_shape") or "") if mm_size else ""
+
             if is_newly_added:
-                standalone_new_items.append((item, tier, sf, sv))
+                standalone_new_items.append((item, tier, sf, sv, ov))
             else:
-                grouped_show[(tier["id"], sf, sv)].append(item)
+                grouped_show[(tier["id"], sf, sv, mm_size, mm_color, mm_shape)].append(item)
             covered_by_dynamic.add(eng)
 
         if standalone_new_items:
             standalone_new_items.sort(key=lambda tup: -(tup[0].get("price_e") or 0.0))
             out.append("# -------------------------- 新增物品独立规则 (自动识别类别，防止遗漏) -------------------------- #")
             out.append("")
-            for item, tier, sf, sv in standalone_new_items:
+            for item, tier, sf, sv, ov in standalone_new_items:
                 stats["dynamic_shown"] += 1
                 inferred_cls = item.get("inferred_class") or infer_poe2_item_class(item["engname"], item.get("category", ""))
                 tag_lbl = "本次新增" if item.get("is_new") else "新收录"
-                style = dict(tier)
+                style = _apply_market_item_minimap(dict(tier), ov)
                 style["sound_file"] = sf
                 style["sound_volume"] = sv
                 out.append(
@@ -1061,10 +1318,10 @@ def build_stage_filter_text(
             else:
                 range_lbl = f">= {tier['min_value']}{unit_lbl}"
             matching_keys = [k for k in grouped_show.keys() if k[0] == tid]
-            matching_keys.sort(key=lambda k: k[1])
+            matching_keys.sort(key=lambda k: (k[1], k[3], k[4], k[5]))
 
             for key in matching_keys:
-                _, sf, sv = key
+                _, sf, sv, mm_size, mm_color, mm_shape = key
                 bucket = grouped_show[key]
                 bucket.sort(key=lambda x: -(x.get("price_e") or 0.0))
                 stats["dynamic_shown"] += len(bucket)
@@ -1074,6 +1331,9 @@ def build_stage_filter_text(
                 style = dict(tier)
                 style["sound_file"] = sf
                 style["sound_volume"] = sv
+                style["minimap_size"] = mm_size
+                style["minimap_color"] = mm_color
+                style["minimap_shape"] = mm_shape
                 out.append(
                     format_rule_block(
                         action="Show",
@@ -1298,15 +1558,34 @@ def sync_sound_directory(
         }
 
     target_sound_dir.mkdir(parents=True, exist_ok=True)
+    # Track existing target audio stems so user-customized alternate formats (e.g. 神圣石.wav)
+    # are preserved without creating conflicting duplicates when replace_existing=False.
+    existing_by_stem: dict[str, list[pathlib.Path]] = {}
+    for p in target_sound_dir.iterdir():
+        if p.is_file() and p.suffix.lower() in SUPPORTED_AUDIO_EXTENSIONS:
+            existing_by_stem.setdefault(p.stem.lower(), []).append(p)
+
     for src_file in source_sound_dir.iterdir():
-        if not src_file.is_file():
+        if not src_file.is_file() or src_file.suffix.lower() not in SUPPORTED_AUDIO_EXTENSIONS:
             continue
         total += 1
         dst_file = target_sound_dir / src_file.name
+        same_stem_existing = existing_by_stem.get(src_file.stem.lower(), [])
         if not dst_file.exists():
-            shutil.copy2(src_file, dst_file)
-            added += 1
+            if not replace_existing and same_stem_existing:
+                # User already provided a custom audio file for this stem in another format (e.g. .wav/.ogg)
+                kept += 1
+            else:
+                if replace_existing:
+                    for old_alt in same_stem_existing:
+                        if old_alt.name != src_file.name:
+                            old_alt.unlink(missing_ok=True)
+                shutil.copy2(src_file, dst_file)
+                added += 1
         elif replace_existing:
+            for old_alt in same_stem_existing:
+                if old_alt.name != src_file.name:
+                    old_alt.unlink(missing_ok=True)
             if dst_file.stat().st_size != src_file.stat().st_size or dst_file.read_bytes() != src_file.read_bytes():
                 shutil.copy2(src_file, dst_file)
                 replaced += 1
@@ -1444,9 +1723,25 @@ def generate_all_filters(
         else bool(config.get("replace_sounds_on_update", False))
     )
     sound_prefix = compute_sound_path_prefix(output_dir)
+    # Build the projected final sound filename set so rules emit the exact extension present in target 卡卡音效/
+    # (preserving user custom .wav/.ogg files when eff_replace=False!).
     available_sounds: set[str] | None = None
-    if source_sound_dir.exists():
-        available_sounds = {p.name for p in source_sound_dir.iterdir() if p.is_file()}
+    target_sfx = output_dir / SOUND_DIR_NAME
+    if source_sound_dir.exists() or target_sfx.exists():
+        projected: set[str] = set()
+        preserved_stems: set[str] = set()
+        if not eff_replace and target_sfx.is_dir():
+            for p in target_sfx.iterdir():
+                if p.is_file() and p.suffix.lower() in SUPPORTED_AUDIO_EXTENSIONS:
+                    projected.add(p.name)
+                    preserved_stems.add(p.stem.lower())
+        if source_sound_dir.is_dir():
+            for p in source_sound_dir.iterdir():
+                if p.is_file() and p.suffix.lower() in SUPPORTED_AUDIO_EXTENSIONS:
+                    if not eff_replace and p.stem.lower() in preserved_stems:
+                        continue
+                    projected.add(p.name)
+        available_sounds = projected
 
     # Pre-render all enabled stages in memory FIRST so any rendering error never deletes existing files
     rendered_stages: list[tuple[dict[str, Any], str, dict[str, int]]] = []

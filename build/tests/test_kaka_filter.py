@@ -13,7 +13,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
+PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -131,7 +131,8 @@ class KaKaFilterTests(unittest.TestCase):
         self.assertNotIn("Crimson Leather", by_eng)
 
     def test_default_six_price_tiers_and_custom_range(self) -> None:
-        # Verify default vibrancy-by-price tiers: >=100D, >=30D, >=10D, >=1D, >=5C, >=1C, >=1E, <1E
+        # Verify default 6 vibrancy-by-price tiers: >=100D, >=30D, >=10D, >=1D, >=1C, <1C
+        self.assertEqual(len(DEFAULT_PRICE_TIERS), 6)
         d_rate = 600.0
         c_rate = 35.0
         cases = [
@@ -139,15 +140,30 @@ class KaKaFilterTests(unittest.TestCase):
             ({"price_e": 21000.0, "price_d": 35.0}, "tier_d30"),
             ({"price_e": 7200.0, "price_d": 12.0}, "tier_d10"),
             ({"price_e": 1200.0, "price_d": 2.0}, "tier_d1"),
-            ({"price_e": 245.0, "price_c": 7.0}, "tier_c5"),
             ({"price_e": 70.0, "price_c": 2.0}, "tier_c1"),
-            ({"price_e": 5.0, "price_c": 0.14}, "tier_e1"),
+            ({"price_e": 5.0, "price_c": 0.14}, "tier_low"),
             ({"price_e": 0.2, "price_c": 0.005}, "tier_low"),
         ]
         for item, expected_id in cases:
             matched = resolve_item_tier(item, DEFAULT_PRICE_TIERS, d_rate, c_rate)
             self.assertIsNotNone(matched)
             self.assertEqual(matched["id"], expected_id)
+
+        # Verify ascending default tier voice files, exact-match-only lowest tier, and disable_drop_sound=False by default
+        by_id = {t["id"]: t for t in DEFAULT_PRICE_TIERS}
+        self.assertEqual(by_id["tier_low"]["sound_mode"], "keep")
+        self.assertEqual(by_id["tier_low"]["sound_file"], "")
+        self.assertEqual(by_id["tier_low"]["font_size"], 40)
+        self.assertEqual(by_id["tier_low"]["text_color"], "255 244 214")
+        self.assertEqual(by_id["tier_low"]["border_color"], "224 182 96")
+        self.assertEqual(by_id["tier_low"]["background_color"], "56 44 28 242")
+        for t in DEFAULT_PRICE_TIERS:
+            self.assertFalse(t["disable_drop_sound"], f"{t['id']} should default disable_drop_sound=False")
+        self.assertEqual(by_id["tier_c1"]["sound_file"], "有你想要的东西.mp3")
+        self.assertEqual(by_id["tier_d1"]["sound_file"], "有价值物品.mp3")
+        self.assertEqual(by_id["tier_d10"]["sound_file"], "高价值物品.mp3")
+        self.assertEqual(by_id["tier_d30"]["sound_file"], "超高价值物品.mp3")
+        self.assertEqual(by_id["tier_d100"]["sound_file"], "超高价值物品.mp3")
 
         # All Divine-tier drops (>=1D) must use maximum POE2 font size 45 and 4 distinct background colors
         divine_tiers = [t for t in DEFAULT_PRICE_TIERS if t["id"] in ("tier_d100", "tier_d30", "tier_d10", "tier_d1")]
@@ -1610,6 +1626,558 @@ Show # 增幅石
             for r in del_res["config"]["rules"]:
                 self.assertNotIn(st6["id"], r.get("stage_actions") or {})
                 self.assertIn(st7_id, r.get("stage_actions") or {})
+
+    def test_cross_format_audio_compatibility_wav_ogg_and_mp3(self) -> None:
+        from core.filter_parser import resolve_available_sound
+
+        self.assertEqual(
+            resolve_available_sound("神圣石.mp3", {"神圣石.wav", "混沌石.ogg"}),
+            "神圣石.wav",
+        )
+        self.assertEqual(
+            resolve_available_sound("混沌石.mp3", {"混沌石.ogg", "赛季通货.wav"}),
+            "混沌石.ogg",
+        )
+        self.assertEqual(
+            resolve_available_sound("不存在的音效.mp3", {"赛季通货.wav"}),
+            "赛季通货.wav",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            out_dir = tmp_path / "WeGameFilters" / "卡卡过滤"
+            sfx_dir = out_dir / "卡卡音效"
+            sfx_dir.mkdir(parents=True, exist_ok=True)
+            # User drops a custom .wav Divine Orb voice into output 卡卡音效/
+            custom_wav = sfx_dir / "神圣石.wav"
+            custom_wav.write_bytes(b"RIFF_CUSTOM_USER_WAV")
+
+            storage = KaKaStorage(PROJECT_ROOT)
+            cfg = storage.build_default_config()
+            cfg["output_dir"] = str(out_dir)
+            snapshot = {
+                "divine_to_exalted": 600.0,
+                "chaos_to_exalted": 35.0,
+                "items": [
+                    {
+                        "engname": "Divine Orb",
+                        "item_name": "神圣石",
+                        "category": "通货仓库",
+                        "price_e": 600.0,
+                        "price_d": 1.0,
+                        "price_c": 17.1,
+                    }
+                ],
+            }
+
+            # replace_sounds=False -> preserves custom 神圣石.wav, does NOT duplicate 神圣石.mp3,
+            # AND writes CustomAlertSound ".../卡卡音效/神圣石.wav" in generated .filter!
+            generate_all_filters(
+                cfg,
+                snapshot,
+                storage.sound_dir,
+                resolved_output_dir=out_dir,
+                replace_sounds=False,
+            )
+            self.assertTrue(custom_wav.is_file())
+            self.assertEqual(custom_wav.read_bytes(), b"RIFF_CUSTOM_USER_WAV")
+            self.assertFalse((sfx_dir / "神圣石.mp3").exists())
+            campaign_text = (out_dir / "卡卡过滤[1].剧情.filter").read_text(encoding="utf-8")
+            self.assertIn("卡卡音效/神圣石.wav", campaign_text)
+
+            # replace_sounds=True -> replaces with bundled 神圣石.mp3 and cleans stale 神圣石.wav
+            generate_all_filters(
+                cfg,
+                snapshot,
+                storage.sound_dir,
+                resolved_output_dir=out_dir,
+                replace_sounds=True,
+            )
+            self.assertTrue((sfx_dir / "神圣石.mp3").is_file())
+            self.assertFalse(custom_wav.exists())
+            campaign_text_2 = (out_dir / "卡卡过滤[1].剧情.filter").read_text(encoding="utf-8")
+            self.assertIn("卡卡音效/神圣石.mp3", campaign_text_2)
+
+    def test_market_item_sound_priority_and_minimap_overrides(self) -> None:
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        available_sounds = {
+            "神圣石.mp3",
+            "狐狸雕像.wav",
+            "圣物厅钥匙.mp3",
+            "裂隙碎片.mp3",
+            "超高价值物品.mp3",
+            "高价值物品.mp3",
+            "有价值物品.mp3",
+            "有你想要的东西.mp3",
+            "赛季通货.mp3",
+            "曼波.mp3",
+        }
+        snapshot = {
+            "divine_to_exalted": 600.0,
+            "chaos_to_exalted": 35.0,
+            "items": [
+                {
+                    "engname": "Fox Idol",
+                    "item_name": "狐狸雕像",
+                    "category": "雕像",
+                    "price_e": 1200.0,
+                    "price_d": 2.0,
+                },
+                {
+                    "engname": "Azmeri Reliquary Key",
+                    "item_name": "阿兹莫里圣物厅钥匙",
+                    "category": "地图碎片",
+                    "price_e": 1800.0,
+                    "price_d": 3.0,
+                },
+                {
+                    "engname": "Mystery New Currency",
+                    "item_name": "神秘新通货",
+                    "category": "通货仓库",
+                    "price_e": 900.0,
+                    "price_d": 1.5,
+                },
+                {
+                    "engname": "Sibling Currency A",
+                    "item_name": "同档通货甲",
+                    "category": "通货仓库",
+                    "price_e": 1000.0,
+                    "price_d": 1.66,
+                },
+                {
+                    "engname": "Sibling Currency B",
+                    "item_name": "同档通货乙",
+                    "category": "通货仓库",
+                    "price_e": 1100.0,
+                    "price_d": 1.83,
+                },
+                {
+                    "engname": "Pinned Special Orb",
+                    "item_name": "固定测试石",
+                    "category": "通货仓库",
+                    "price_e": 1.0,
+                    "price_d": 0.002,
+                },
+            ],
+        }
+        cfg["item_overrides"] = {
+            # Auto pricing + custom sound + custom minimap icon
+            "Sibling Currency A": {
+                "mode": "auto",
+                "sound_mode": "custom",
+                "sound_file": "曼波.mp3",
+                "sound_volume": 300,
+                "minimap_override": True,
+                "minimap_size": "0",
+                "minimap_color": "Pink",
+                "minimap_shape": "Heart" if False else "Diamond",
+            },
+            # Auto pricing + explicit mute only (inherits tier minimap)
+            "Sibling Currency B": {
+                "mode": "auto",
+                "sound_mode": "none",
+            },
+            # Pinned tier + custom sound + minimap turned off
+            "Pinned Special Orb": {
+                "mode": "pin_tier",
+                "tier_id": "tier_d1",
+                "sound_mode": "custom",
+                "sound_file": "神圣石.mp3",
+                "minimap_override": True,
+                "minimap_size": "",
+                "minimap_color": "",
+                "minimap_shape": "",
+            },
+        }
+        stage = next(s for s in cfg["stages"] if s["id"] == "endgame")
+        txt, _ = build_stage_filter_text(
+            stage,
+            cfg,
+            snapshot,
+            sound_prefix="卡卡音效",
+            available_sounds=available_sounds,
+        )
+        blocks = txt.split("\n\n")
+
+        def find_item_block(eng: str) -> str:
+            hit = next((b for b in blocks if f'"{eng}"' in b), "")
+            self.assertTrue(hit, f"Missing block for {eng}")
+            return hit
+
+        # 1. Direct Chinese item_name match (even custom .wav!) takes top priority over category/tier
+        blk_fox = find_item_block("Fox Idol")
+        self.assertIn('CustomAlertSound "卡卡音效/狐狸雕像.wav"', blk_fox)
+
+        # 2. Item-name family match ('*圣物厅钥匙' -> '圣物厅钥匙.mp3') beats generic '地图碎片' ('裂隙碎片.mp3')
+        blk_key = find_item_block("Azmeri Reliquary Key")
+        self.assertIn('CustomAlertSound "卡卡音效/圣物厅钥匙.mp3"', blk_key)
+
+        # 3. Unknown new item in 通货仓库 falls back to tier voice ('有价值物品.mp3'), NOT '神圣石.mp3'
+        blk_new = find_item_block("Mystery New Currency")
+        self.assertIn('CustomAlertSound "卡卡音效/有价值物品.mp3"', blk_new)
+
+        # 4. Auto item with custom sound + custom minimap stays separate from siblings and emits exact overrides
+        blk_a = find_item_block("Sibling Currency A")
+        self.assertIn('CustomAlertSound "卡卡音效/曼波.mp3"', blk_a)
+        self.assertIn("MinimapIcon 0 Pink Diamond", blk_a)
+        self.assertNotIn('"Mystery New Currency"', blk_a)
+
+        # 5. Auto item with sound_mode="none" is muted while keeping tier minimap (0 Yellow Star)
+        blk_b = find_item_block("Sibling Currency B")
+        self.assertNotIn("CustomAlertSound", blk_b)
+        self.assertIn("MinimapIcon 0 Yellow Star", blk_b)
+
+        # 6. Pinned item honors custom sound AND explicit minimap off
+        blk_pin = find_item_block("Pinned Special Orb")
+        self.assertIn('CustomAlertSound "卡卡音效/神圣石.mp3"', blk_pin)
+        self.assertNotIn("MinimapIcon", blk_pin)
+
+    def test_low_tier_exact_sound_matching_and_jianxin_stage_currency_weights(self) -> None:
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        available_sounds = {
+            "点金石.mp3",
+            "瓦尔宝珠.mp3",
+            "崇高石.mp3",
+            "低等工匠石.mp3",
+            "增幅石.mp3",
+            "星辉矿石.mp3",
+            "符文.mp3",
+            "曼波.mp3",
+        }
+        snapshot = {
+            "divine_to_exalted": 600.0,
+            "chaos_to_exalted": 35.0,
+            "items": [
+                {"engname": "Orb of Alchemy", "item_name": "点金石", "category": "通货仓库", "price_e": 1.16, "price_c": 0.034},
+                {"engname": "Vaal Orb", "item_name": "瓦尔宝珠", "category": "通货仓库", "price_e": 17.2, "price_c": 0.502},
+                {"engname": "Exalted Orb", "item_name": "崇高石", "category": "通货仓库", "price_e": 1.0, "price_c": 0.029},
+                {"engname": "Lesser Jeweller's Orb", "item_name": "低等工匠石", "category": "通货仓库", "price_e": 0.01, "price_c": 0.0},
+                {"engname": "Orb of Augmentation", "item_name": "增幅石", "category": "通货仓库", "price_e": 0.04, "price_c": 0.001},
+                {"engname": "Starlit Ore", "item_name": "星辉矿石", "category": "星辉矿石", "price_e": 13.0, "price_c": 0.379},
+                {"engname": "Cheap Random Rune", "item_name": "低价普通测试符文", "category": "符文", "price_e": 0.5, "price_c": 0.014},
+            ],
+        }
+
+        def find_blocks(txt: str, eng: str) -> list[str]:
+            return [b for b in txt.split("\n\n") if f'"{eng}"' in b]
+
+        # 1. Campaign & Endgame: 点金石 / 瓦尔宝珠 / 崇高石 get Jianxin orange highlight + minimap + beam + voice
+        for sid in ("campaign", "endgame"):
+            st = next(s for s in cfg["stages"] if s["id"] == sid)
+            txt, _ = build_stage_filter_text(st, cfg, snapshot, sound_prefix="卡卡音效", available_sounds=available_sounds)
+            for eng, sfx in (
+                ("Orb of Alchemy", "点金石.mp3"),
+                ("Vaal Orb", "瓦尔宝珠.mp3"),
+                ("Exalted Orb", "崇高石.mp3"),
+            ):
+                blks = find_blocks(txt, eng)
+                self.assertEqual(len(blks), 1, f"{eng} should appear once in {sid}")
+                self.assertTrue(blks[0].startswith("Show"))
+                self.assertIn("SetFontSize 44", blks[0])
+                self.assertIn("MinimapIcon 1 Orange Circle", blks[0])
+                self.assertIn("PlayEffect Orange Temp", blks[0])
+                self.assertIn(f'CustomAlertSound "卡卡音效/{sfx}"', blks[0])
+
+            # 低等工匠石 shows in Campaign & Endgame
+            lj = find_blocks(txt, "Lesser Jeweller's Orb")
+            self.assertEqual(len(lj), 1)
+            self.assertTrue(lj[0].startswith("Show"))
+            self.assertIn('CustomAlertSound "卡卡音效/低等工匠石.mp3"', lj[0])
+
+            # Low-tier (<1C) exact-match items (增幅石, 星辉矿石) AND category-matched items (低价普通测试符文 -> 符文.mp3)
+            # ALL get their proper voice when shown in Campaign/Endgame!
+            aug = find_blocks(txt, "Orb of Augmentation")
+            self.assertEqual(len(aug), 1)
+            self.assertIn('CustomAlertSound "卡卡音效/增幅石.mp3"', aug[0])
+            ore = find_blocks(txt, "Starlit Ore")
+            self.assertEqual(len(ore), 1)
+            self.assertIn('CustomAlertSound "卡卡音效/星辉矿石.mp3"', ore[0])
+            rune = find_blocks(txt, "Cheap Random Rune")
+            self.assertEqual(len(rune), 1)
+            self.assertIn('CustomAlertSound "卡卡音效/符文.mp3"', rune[0])
+
+        # 2. Late stage: 低等工匠石 hides while 点金石 & 瓦尔宝珠 remain prominent
+        late_st = next(s for s in cfg["stages"] if s["id"] == "late")
+        late_txt, _ = build_stage_filter_text(late_st, cfg, snapshot, sound_prefix="卡卡音效", available_sounds=available_sounds)
+        self.assertTrue(find_blocks(late_txt, "Lesser Jeweller's Orb")[0].startswith("Hide"))
+        self.assertTrue(find_blocks(late_txt, "Orb of Alchemy")[0].startswith("Show"))
+        self.assertTrue(find_blocks(late_txt, "Vaal Orb")[0].startswith("Show"))
+
+        # 3. MF stage: StackSize >= 3 Exalted Orb Show MUST precede Hide Exalted Orb; 点金石 hides; 瓦尔宝珠 shows
+        mf_st = next(s for s in cfg["stages"] if s["id"] == "mf")
+        mf_txt, _ = build_stage_filter_text(mf_st, cfg, snapshot, sound_prefix="卡卡音效", available_sounds=available_sounds)
+        ex_blks = find_blocks(mf_txt, "Exalted Orb")
+        self.assertEqual(len(ex_blks), 2)
+        self.assertTrue(ex_blks[0].startswith("Show"))
+        self.assertIn("StackSize >= 3", ex_blks[0])
+        self.assertTrue(ex_blks[1].startswith("Hide"))
+        self.assertTrue(find_blocks(mf_txt, "Orb of Alchemy")[0].startswith("Hide"))
+        self.assertTrue(find_blocks(mf_txt, "Vaal Orb")[0].startswith("Show"))
+
+        # 4. Market-tab sound/minimap override (mode="auto") still applies onto stage_default utility currency
+        cfg["item_overrides"] = {
+            "Orb of Alchemy": {
+                "mode": "auto",
+                "sound_mode": "custom",
+                "sound_file": "曼波.mp3",
+                "minimap_override": True,
+                "minimap_size": "0",
+                "minimap_color": "Green",
+                "minimap_shape": "Star",
+            }
+        }
+        eg_st = next(s for s in cfg["stages"] if s["id"] == "endgame")
+        eg_txt, _ = build_stage_filter_text(eg_st, cfg, snapshot, sound_prefix="卡卡音效", available_sounds=available_sounds)
+        alch_blk = find_blocks(eg_txt, "Orb of Alchemy")[0]
+        self.assertIn('CustomAlertSound "卡卡音效/曼波.mp3"', alch_blk)
+        self.assertIn("MinimapIcon 0 Green Star", alch_blk)
+
+            # 5. v4 -> v7 config migration upgrades untouched tier_low (sound + crisp 40px style),
+            #    Jianxin utility/Chance/Vaal-Temple currencies, and fixes rule_0199 quote syntax once
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_storage = KaKaStorage(pathlib.Path(tmp), bundle_root=PROJECT_ROOT)
+            v4_cfg = tmp_storage.build_default_config()
+            v4_cfg["version"] = 4
+            for t in v4_cfg["price_tiers"]:
+                if t["id"] == "tier_low":
+                    t["sound_mode"] = "none"
+                    t["sound_file"] = ""
+                    t["font_size"] = 36
+                    t["background_color"] = "24 28 34 215"
+            for r in v4_cfg["rules"]:
+                if r.get("base_types") in (["Orb of Alchemy"], ["Vaal Orb"], ["Orb of Chance"], ["Vaal Arcanist's Infuser"], ["Vaal Siphoner"]):
+                    r["price_mode"] = "auto"
+            tmp_storage.save_config(v4_cfg)
+            migrated = tmp_storage.load_config()
+            self.assertEqual(migrated["version"], 9)
+            tl = next(t for t in migrated["price_tiers"] if t["id"] == "tier_low")
+            self.assertEqual(tl["sound_mode"], "keep")
+            self.assertEqual(tl["voice_level"], "low")
+            self.assertEqual(tl["font_size"], 40)
+            self.assertEqual(tl["background_color"], "56 44 28 242")
+            for tr in migrated["price_tiers"]:
+                self.assertFalse(tr["disable_drop_sound"])
+                self.assertIn(tr.get("voice_level"), ("jackpot", "ultra", "high", "mid", "low"))
+            for bt in ("Orb of Alchemy", "Vaal Orb", "Orb of Chance", "Vaal Arcanist's Infuser", "Vaal Siphoner"):
+                r_hit = next(r for r in migrated["rules"] if r.get("base_types") == [bt])
+                self.assertEqual(r_hit["price_mode"], "stage_default", f"{bt} should migrate to stage_default")
+            # Synthetic international "(Level N)" uncut gem rows must never emit bogus BaseType blocks in Layer 3
+            snap_with_gem = {
+                **snapshot,
+                "items": [
+                    *snapshot["items"],
+                    {"engname": "Uncut Spirit Gem (Level 11)", "item_name": "未切割精魂宝石 (11级)", "category": "技能宝石", "price_e": 30.0, "price_c": 0.88},
+                ],
+            }
+            eg_txt2, _ = build_stage_filter_text(eg_st, cfg, snap_with_gem, sound_prefix="卡卡音效", available_sounds=available_sounds)
+            self.assertNotIn("Uncut Spirit Gem (Level 11)", eg_txt2)
+            # rule_0199 (已鉴定项链) must have properly quoted "Marchioness'"
+            self.assertIn('"Marchioness\'"', eg_txt2)
+
+    def test_no_wildcard_class_hide_and_campaign_shows_all_currencies(self) -> None:
+        """Regression test: conditional stage_default rules (e.g. Scroll of Wisdom AreaLevel < 25)
+        must NEVER strip BaseType from their own fallback Hide rule into a Class-only wildcard Hide!
+        """
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        snap = storage.load_price_cache() or sanitize_summary_payload(SAMPLE_API_PAYLOAD)
+        sfx = set(storage.list_sound_files())
+        quoted_re = re.compile(r'"([^"]+)"')
+
+        def sim_first_match(txt: str, item_cls: str, base_type: str, area_level: int = 80, stack_size: int = 1) -> str:
+            for blk in txt.split("\n\n"):
+                lines = [l.strip() for l in blk.splitlines() if l.strip() and not l.strip().startswith("#")]
+                if not lines:
+                    continue
+                head = blk.splitlines()[0].strip()
+                if not head.startswith(("Show", "Hide")):
+                    continue
+                act = "Show" if head.startswith("Show") else "Hide"
+                ok = True
+                for line in lines[1:]:
+                    if line.startswith("Class"):
+                        vals = quoted_re.findall(line)
+                        if "==" in line.split('"')[0]:
+                            if item_cls not in vals:
+                                ok = False
+                                break
+                        elif not any(v in item_cls for v in vals):
+                            ok = False
+                            break
+                    elif line.startswith("BaseType"):
+                        vals = quoted_re.findall(line)
+                        if "==" in line.split('"')[0]:
+                            if base_type not in vals:
+                                ok = False
+                                break
+                        elif not any(v in base_type for v in vals):
+                            ok = False
+                            break
+                    elif line.startswith("AreaLevel"):
+                        m = re.match(r"AreaLevel\s*(<=|>=|<|>|==|=)\s*(\d+)", line)
+                        if m:
+                            op, num = m.group(1), int(m.group(2))
+                            if op == "<" and not (area_level < num):
+                                ok = False
+                                break
+                    elif line.startswith("StackSize"):
+                        m = re.match(r"StackSize\s*>=\s*(\d+)", line)
+                        if m and not (stack_size >= int(m.group(1))):
+                            ok = False
+                            break
+                    elif line.startswith(("Rarity", "ItemLevel", "Quality", "Sockets", "Corrupted", "TwiceCorrupted", "Mirrored", "Identified", "IsVaalUnique", "UnidentifiedItemTier", "HasExplicitMod", "Width", "Height")):
+                        ok = False
+                        break
+                if ok:
+                    return act
+            return "DEFAULT_SHOW"
+
+        for st in cfg["stages"]:
+            txt, _ = build_stage_filter_text(st, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
+            # Global invariants across ALL generated blocks in EVERY stage:
+            for blk in txt.split("\n\n"):
+                stripped = blk.lstrip()
+                if not stripped.startswith(("Show", "Hide")):
+                    continue
+                if stripped.startswith("Hide"):
+                    self.assertNotIn("CustomAlertSound", blk, f"Hide block should not play alert sound in {st['id']}:\n{blk}")
+                    if 'Class "Stackable Currency"' in blk:
+                        self.assertIn("BaseType", blk, f"Wildcard Hide Stackable Currency bug in {st['id']}:\n{blk}")
+                # Non-unique rules (Normal/Magic/Rare) must NEVER play a "传奇*" (Unique) voice!
+                if any(r in blk for r in ("Rarity == Normal", "Rarity == Magic", "Rarity == Rare")):
+                    self.assertNotIn("传奇", "\n".join(l for l in blk.splitlines() if "CustomAlertSound" in l), f"Non-unique block using Unique voice in {st['id']}:\n{blk}")
+                # Every emitted CustomAlertSound must exist in 卡卡音效/
+                for line in blk.splitlines():
+                    if "CustomAlertSound" in line:
+                        ms = re.search(r'"([^"]+)"', line)
+                        self.assertIsNotNone(ms)
+                        fname = ms.group(1).rsplit("/", 1)[-1]
+                        self.assertIn(fname, sfx, f"Missing sound file {fname} in {st['id']}")
+
+            if st["id"] in ("campaign", "endgame"):
+                for bt in (
+                    "Orb of Transmutation",
+                    "Orb of Augmentation",
+                    "Vaal Cultivation Orb",
+                    "Divine Orb",
+                    "Chaos Orb",
+                    "Orb of Alchemy",
+                    "Vaal Orb",
+                    "Orb of Chance",
+                    "Exalted Orb",
+                ):
+                    self.assertEqual(
+                        sim_first_match(txt, "Stackable Currency", bt, area_level=80),
+                        "Show",
+                        f"{bt} was unexpectedly hidden in {st['id']}!",
+                    )
+                if snap.get("items") and any(it.get("engname") == "Concentrated Liquid Isolation" for it in snap["items"]):
+                    self.assertEqual(
+                        sim_first_match(txt, "Stackable Currency", "Concentrated Liquid Isolation", area_level=80),
+                        "Show",
+                    )
+
+            if st["id"] == "campaign":
+                self.assertEqual(sim_first_match(txt, "Stackable Currency", "Scroll of Wisdom", area_level=10), "Show")
+                self.assertEqual(sim_first_match(txt, "Stackable Currency", "Scroll of Wisdom", area_level=35), "Hide")
+
+    def test_unified_five_tier_value_voices_and_tier_merging(self) -> None:
+        """All 12 Track-A collective categories use the unified 5-tier live-price voice matrix
+        (极品/超级/高价/优质/基础) synced to each Price Tier's voice_level (with >=100D & >=30D merged
+        into jackpot), while Track-B standalone voices (神圣石/萃取石/神圣之花/破损三耀之火) stay intact.
+        """
+        from core.filter_builder import (
+            _build_base_sound_map,
+            _build_base_sound_patterns,
+            _pick_sound_for_item,
+        )
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        sfx = {p.name for p in storage.sound_dir.iterdir() if p.is_file()}
+        bsm = _build_base_sound_map(cfg["rules"])
+        pats = _build_base_sound_patterns(cfg["rules"])
+        tiers = cfg["price_tiers"]
+        tier_d100 = next(t for t in tiers if t["id"] == "tier_d100")
+        tier_d30 = next(t for t in tiers if t["id"] == "tier_d30")
+        tier_d10 = next(t for t in tiers if t["id"] == "tier_d10")
+        tier_d1 = next(t for t in tiers if t["id"] == "tier_d1")
+        tier_c1 = next(t for t in tiers if t["id"] == "tier_c1")
+        tier_low = next(t for t in tiers if t["id"] == "tier_low")
+
+        # Default voice_level mapping merges >=100D and >=30D into 'jackpot'
+        self.assertEqual(tier_d100.get("voice_level"), "jackpot")
+        self.assertEqual(tier_d30.get("voice_level"), "jackpot")
+        self.assertEqual(tier_d10.get("voice_level"), "ultra")
+        self.assertEqual(tier_d1.get("voice_level"), "high")
+        self.assertEqual(tier_c1.get("voice_level"), "mid")
+        self.assertEqual(tier_low.get("voice_level"), "low")
+
+        cases = [
+            # 5-tier progression on 精华 (100D & 30D merged -> 极品精华)
+            ({"engname": "Essence of Hysteria", "item_name": "浮夸精华", "category": "精华"}, tier_d100, 0, "极品精华"),
+            ({"engname": "Essence of Hysteria", "item_name": "浮夸精华", "category": "精华"}, tier_d30, 1, "极品精华"),
+            ({"engname": "Essence of Hysteria", "item_name": "浮夸精华", "category": "精华"}, tier_d10, 2, "超级精华"),
+            ({"engname": "Bloodbound Essence", "item_name": "血缚精华", "category": "精华"}, tier_d1, 3, "高价精华"),
+            ({"engname": "Essence of Horror", "item_name": "极恐精华", "category": "精华"}, tier_c1, 4, "优质精华"),
+            ({"engname": "Essence of the Body", "item_name": "身躯精华", "category": "精华"}, tier_low, 5, "精华"),
+            # Other Track-A families follow their live Price Tier's voice_level
+            ({"engname": "Raven-Touched Shard", "item_name": "渡鸦之触碎片", "category": "渡鸦之触"}, tier_d100, 0, "极品符文"),
+            ({"engname": "Tecrod's Gaze", "item_name": "特克罗的凝视", "category": "凝视"}, tier_d30, 1, "极品符文"),
+            ({"engname": "Perfect Adept Rune", "item_name": "完美行家符文", "category": "符文"}, tier_c1, 4, "优质符文"),
+            ({"engname": "Warding Rune of Heart", "item_name": "心脏之结界符文", "category": "符文"}, tier_low, 5, "符文"),
+            ({"engname": "Guatelitzi's Thesis", "item_name": "瓜铁雷兹的圣典", "category": "圣典"}, tier_d30, 1, "极品灵核"),
+            ({"engname": "Jiquani's Soul Core of Severing", "item_name": "佳华尼的切断灵核", "category": "灵核"}, tier_d10, 2, "超级灵核"),
+            ({"engname": "Bat Idol", "item_name": "蝙蝠雕像", "category": "雕像"}, tier_d10, 2, "超级雕像"),
+            ({"engname": "Bear Idol", "item_name": "巨熊雕像", "category": "雕像"}, tier_low, 5, "雕像"),
+            ({"engname": "Concentrated Liquid Isolation", "item_name": "浓缩的液化孤独", "category": "液化情感"}, tier_d1, 3, "高价液化情感"),
+            ({"engname": "Refined Necrotic Catalyst", "item_name": "精炼腐化催化剂", "category": "催化剂"}, tier_c1, 4, "优质催化剂"),
+            ({"engname": "Ancient Jawbone", "item_name": "远古颚骨", "category": "深渊通货"}, tier_d1, 3, "高价骨骸"),
+            ({"engname": "Omen of Whittling", "item_name": "削减之预兆", "category": "预兆"}, tier_d10, 2, "超级预兆"),
+            ({"engname": "Dialla's Desire", "item_name": "达拉的渴望", "category": "血脉辅助宝石"}, tier_d30, 1, "极品血脉宝石"),
+            ({"engname": "Celestial Alloy", "item_name": "天界合金", "category": "合金通货"}, tier_c1, 4, "优质合金"),
+            # Bare category name '星辉矿石' inside Track-A still upgrades when priced high!
+            ({"engname": "Starlit Ore", "item_name": "星辉矿石", "category": "星辉矿石"}, tier_d30, 1, "极品星辉矿石"),
+            ({"engname": "Starlit Ore", "item_name": "星辉矿石", "category": "星辉矿石"}, tier_low, 5, "星辉矿石"),
+            ({"engname": "Sovereign Iron", "item_name": "君王之铁", "category": "征服者通货"}, tier_d1, 3, "高价赛季通货"),
+            # Track-B standalone exclusive voices remain intact even inside Track-A categories
+            ({"engname": "The Sacred Flower", "item_name": "神圣之花", "category": "灵核"}, tier_d1, 3, "神圣之花"),
+            ({"engname": "Broken Tri-Flame", "item_name": "破损三耀之火", "category": "合金通货"}, tier_c1, 4, "破损三耀之火"),
+            ({"engname": "Divine Orb", "item_name": "神圣石", "category": "通货仓库"}, tier_d1, 3, "神圣石"),
+            ({"engname": "Orb of Extraction", "item_name": "萃取石", "category": "神庙通货"}, tier_d1, 3, "萃取石"),
+        ]
+        for item, tier, t_idx, expected_stem in cases:
+            sf, vol = _pick_sound_for_item(
+                item, tier, bsm, t_idx, available_sounds=sfx, item_override=None, base_sound_patterns=pats
+            )
+            actual_stem = sf.rsplit(".", 1)[0] if sf else ""
+            self.assertEqual(
+                actual_stem,
+                expected_stem,
+                f"Sound mismatch for {item['item_name']} ({item['engname']}): got {sf!r}, expected {expected_stem!r}",
+            )
+            self.assertGreater(vol, 0)
+
+        # User custom merging: changing tier_d10 voice_level to 'jackpot' immediately switches 10D items to 极品*
+        merged_d10 = {**tier_d10, "voice_level": "jackpot"}
+        sf_merged, _ = _pick_sound_for_item(
+            {"engname": "Bat Idol", "item_name": "蝙蝠雕像", "category": "雕像"},
+            merged_d10,
+            bsm,
+            2,
+            available_sounds=sfx,
+            item_override=None,
+            base_sound_patterns=pats,
+        )
+        self.assertEqual(sf_merged, "极品雕像.mp3")
+
+        # Market table should no longer render the redundant '状态' (colStatus) column
+        index_html = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        market_tbl_start = index_html.index('id="marketTableBody"')
+        market_section = index_html[max(0, market_tbl_start - 1500) : market_tbl_start]
+        self.assertNotIn('data-i18n="colStatus"', market_section)
 
 
 if __name__ == "__main__":

@@ -172,7 +172,16 @@ def create_server(
                 self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
                 return
 
-            ctype, _ = mimetypes.guess_type(str(target))
+            audio_mimes = {
+                ".mp3": "audio/mpeg",
+                ".wav": "audio/wav",
+                ".ogg": "audio/ogg",
+                ".flac": "audio/flac",
+                ".m4a": "audio/mp4",
+                ".aac": "audio/aac",
+                ".wma": "audio/x-ms-wma",
+            }
+            ctype = audio_mimes.get(target.suffix.lower()) or mimetypes.guess_type(str(target))[0]
             if not ctype:
                 ctype = "application/octet-stream"
             if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
