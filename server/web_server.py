@@ -335,6 +335,15 @@ def create_server(
                     self._send_json(HTTPStatus.OK, {"ok": True, **result})
                     return
 
+                if path == "/api/stages/batch-delete":
+                    body = self._read_json_body()
+                    if isinstance(body.get("config"), dict):
+                        service.save_config(body["config"])
+                    stage_ids = body.get("stage_ids") or []
+                    result = service.delete_stages_batch(list(stage_ids))
+                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                    return
+
                 if path == "/api/import-filter":
                     body = self._read_json_body()
                     content = str(body.get("content") or "")
@@ -363,11 +372,6 @@ def create_server(
                     if replace_sounds is not None:
                         replace_sounds = bool(replace_sounds)
                     result = service.update_prices_and_generate(replace_sounds=replace_sounds)
-                    self._send_json(HTTPStatus.OK, {"ok": True, **result})
-                    return
-
-                if path == "/api/ack-new-items":
-                    result = service.acknowledge_new_items()
                     self._send_json(HTTPStatus.OK, {"ok": True, **result})
                     return
 

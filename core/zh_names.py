@@ -23,11 +23,35 @@ EXACT_ZH_NAMES: dict[str, str] = {
     "Sevira's Second Signet": "塞维拉的第二印记",
     "Sevira's Third Signet": "塞维拉的第三印记",
     "The Triskelion Reforged": "重铸三耀之火",
+    "Idol of Estazunti": "埃斯塔祖提的雕像",
+    "Runic Splinter": "符文碎片",
+    "Petition Splinter": "请愿碎片",
+    "Primary Calamity Fragment": "初级血祸碎片",
+    "Secondary Calamity Fragment": "次级血祸碎片",
+    "Tertiary Calamity Fragment": "三级血祸碎片",
+    # Forgemarks & Verisium
+    "Bloodstone of Sevira": "塞维拉血石",
+    "Liquid Verisium": "液态维金",
+    # Breach Wombgifts
+    "Lavish Wombgift": "丰裕孕育赠礼",
+    "Ornate Wombgift": "华丽孕育赠礼",
+    "Banded Wombgift": "束带孕育赠礼",
+    "Signet Wombgift": "印戒孕育赠礼",
+    "Revelatory Wombgift": "启示孕育赠礼",
     # Omens
     "Omen of Chaotic Monsters": "混沌怪物预兆",
     "Omen of Chaotic Rarity": "混沌稀有度预兆",
     "Omen of Chaotic Effectiveness": "混沌效果预兆",
     "Omen of Chaotic Quantity": "混沌数量预兆",
+    "Omen of Corruption": "腐化预兆",
+    "Omen of Homogenising Exaltation": "同质化崇高预兆",
+    "Omen of Homogenising Coronation": "同质化加冕预兆",
+    # Runes
+    "Lesser Vision Rune": "次级幻象符文",
+    "Vision Rune": "幻象符文",
+    "Greater Vision Rune": "高级幻象符文",
+    "Perfect Vision Rune": "完美幻象符文",
+    "Lesser Charging Rune": "次级充能符文",
     # Currency & Shards & Sacrifice Orbs
     "Scroll of Wisdom": "知识卷轴",
     "Transmutation Shard": "蜕变石碎片",
@@ -104,6 +128,7 @@ _TIER_PREFIX_ZH: dict[str, str] = {
 }
 
 _UNCUT_GEM_RE = re.compile(r"^Uncut (Skill|Spirit|Support) Gem(?:\s+\(Level\s+(\d+)\))?$")
+_FLUX_LEVEL_RE = re.compile(r"^Thaumaturgic Flux(?:\s+\(Level\s+(\d+)\))?$")
 _ESSENCE_RE = re.compile(r"^(?:(Lesser|Greater|Perfect)\s+)?Essence of (.+)$")
 _RUNE_RE = re.compile(r"^(?:(Lesser|Greater|Perfect)\s+)?([A-Za-z]+)\s+Rune$")
 _RELIQUARY_RE = re.compile(r"^(.+?)\s+Reliquary Key$")
@@ -133,6 +158,12 @@ def translate_item_name_zh(
         zh_kind = kind_map[m_gem.group(1)]
         lvl = m_gem.group(2)
         return f"未切割{zh_kind} ({lvl}级)" if lvl else f"未切割{zh_kind}"
+
+    # 3b. Thaumaturgic Flux (Level N)
+    m_flux = _FLUX_LEVEL_RE.match(eng)
+    if m_flux:
+        lvl = m_flux.group(1)
+        return f"秘术溶剂（等级{lvl}）" if lvl else "秘术溶剂"
 
     # 4. Essences (Lesser/Greater/Perfect Essence of ...)
     m_ess = _ESSENCE_RE.match(eng)

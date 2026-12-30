@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import pathlib
 import re
 import shutil
@@ -15,8 +16,10 @@ from .filter_parser import (
     normalize_sound_filename,
 )
 from .models import (
+    BRAND_NAME_EN,
     BRAND_NAME_ZH,
     CATEGORY_DEFAULT_SOUNDS,
+    KNOWN_ITEM_SOUNDS,
     SOUND_DIR_NAME,
     SUPPORTED_AUDIO_EXTENSIONS,
     VALUE_TIERED_VOICE_CATEGORIES,
@@ -28,6 +31,10 @@ from .tablets import is_valid_poe_mod_name
 _TRIVIAL_STACK1_RE = re.compile(r"^StackSize\s*>=\s*1$", re.IGNORECASE)
 _SYNTHETIC_LEVEL_GEM_RE = re.compile(
     r"^Uncut\s+(?:Skill|Spirit|Support)\s+Gem\s*\(Level\s+\d+\)$",
+    re.IGNORECASE,
+)
+_SYNTHETIC_LEVEL_FLUX_RE = re.compile(
+    r"^Thaumaturgic\s+Flux\s*\(Level\s+(?:[1-9]|1\d)\)$",
     re.IGNORECASE,
 )
 _RARITY_ORDER = ("Normal", "Magic", "Rare", "Unique")
@@ -380,8 +387,8 @@ def resolve_item_tier(
 
 
 def _build_base_sound_map(rules: list[dict[str, Any]]) -> dict[str, str]:
-    """Map individual BaseTypes to their original alert sound from base rules."""
-    sound_map: dict[str, str] = {}
+    """Map individual BaseTypes to their standalone alert sound (seeded from KNOWN_ITEM_SOUNDS + base rules)."""
+    sound_map: dict[str, str] = dict(KNOWN_ITEM_SOUNDS)
     for r in rules:
         sf = normalize_sound_filename(str(r.get("sound_file") or ""))
         if not sf:
@@ -954,13 +961,12 @@ def build_stage_filter_text(
     market_items: list[dict[str, Any]] = (price_snapshot or {}).get("items") or []
     market_by_eng = {it["engname"]: it for it in market_items}
 
-    min_cutoff_e = _to_exalted(
-        float(stage.get("min_price", 0.0)),
-        str(stage.get("min_price_unit", "e")),
-        divine_rate,
-        chaos_rate,
-    )
-    hide_below_min = bool(stage.get("hide_below_min", False))
+    raw_stage_min = max(0.0, float(stage.get("min_price", 0.0) or 0.0))
+    stage_min_unit = str(stage.get("min_price_unit", "e") or "e").lower()
+    raw_min_cutoff_e = _to_exalted(raw_stage_min, stage_min_unit, divine_rate, chaos_rate)
+    hide_below_min = bool(stage.get("hide_below_min", raw_stage_min > 0.0)) and raw_min_cutoff_e > 0.0
+    min_cutoff_e = raw_min_cutoff_e if hide_below_min else 0.0
+    is_strict_price = bool(stage.get("strict_price_currency") or stage_id == "price_only")
 
     def _is_empty_custom_rule(rule: dict[str, Any], conds: list[str]) -> bool:
         if not str(rule.get("id") or "").startswith("rule_custom_"):
@@ -990,31 +996,59 @@ def build_stage_filter_text(
     rate_str = " | ".join(rate_parts) if rate_parts else "暂无实时汇率"
     cutoff_unit_label = _unit_label_zh(str(stage.get("min_price_unit") or "e"))
 
+    stage_cutoff_hdr = (
+        f">= {raw_stage_min:g} {cutoff_unit_label}（低于自动隐藏）"
+        if hide_below_min
+        else "0（全部显示，不按价格隐藏）"
+    )
     out: list[str] = [
-        f"# ================================================================ #",
-        f"# {BRAND_NAME_ZH} - [{stage['order']}].{stage['name_zh']} ({stage['name_en']})",
-        f"# 生成时间：{now_str}",
-        f"# 行情时间：{fetched_str} | 当前汇率：{rate_str}",
-        f"# 阶段门槛：>= {stage.get('min_price', 0)} {cutoff_unit_label} | 低于门槛隐藏：{'是' if hide_below_min else '否'}",
-        f"# 音效路径：{sound_prefix}/ (相对 Path of Exile 2 根目录，与过滤文件同目录存放)",
-        f"# ================================================================ #",
+        "# ======================================================================== #",
+        f"#   {BRAND_NAME_ZH} ({BRAND_NAME_EN}) - 流放之路2 (POE2) 国服动态物价过滤方案",
+        f"#   阶段文件：[{stage['order']}].{stage['name_zh']} ({stage['name_en']})",
+        f"#   生成时间：{now_str} | 行情时间：{fetched_str}",
+        f"#   当前汇率：{rate_str}",
+        f"#   阶段价格门槛：{stage_cutoff_hdr}",
+        *(
+            ["#   通货过滤模式：纯价格强制模式（所有通货/材料仅按本阶段价格门槛显隐，装备与自定义规则正常生效）"]
+            if is_strict_price
+            else []
+        ),
+        f"#   音效路径：{sound_prefix}/ (相对 Path of Exile 2 根目录，与过滤文件同目录存放)",
+        "# ------------------------------------------------------------------------ #",
+        f"#   版权声明：Copyright (c) 2026 {BRAND_NAME_ZH} ({BRAND_NAME_EN}). All Rights Reserved.",
+        f"#   授权条款：本项目开源免费，允许非盈利分享与分发，须保留「{BRAND_NAME_ZH}」完整署名；",
+        "#             未经作者书面授权，严禁商业使用、收费售卖、打包进付费社群/工具箱、",
+        "#             或移除/篡改版权标识与冒充原创发布，违者保留追究法律责任的权利。",
+        f"#   防伪标识：[KaKaFilter::Official] Brand={BRAND_NAME_ZH}({BRAND_NAME_EN}) | Stage={stage['id']} | Non-Commercial",
+        "# ======================================================================== #",
         "",
     ]
 
     # ------------------------------------------------------------------
-    # LAYER 1: User-pinned market items (fixed_show / fixed_hide / pin_tier)
+    # LAYER 1A: Explicit single-item hard locks (fixed_hide / fixed_show / pin_tier)
+    #   Highest priority for that single item. stage_select items are collected here and
+    #   emitted right AFTER Layer 1B (user custom/fixed rules & stack-priority rules) so
+    #   user-created custom rules (rule_custom_*) and StackSize >= 3 stacks are NEVER
+    #   silently swallowed by built-in stage_select utility defaults!
     # ------------------------------------------------------------------
     pinned_blocks: list[str] = []
+    stage_select_items: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
     handled_engnames: set[str] = set()
 
     for eng, ov in sorted(item_overrides.items()):
+        if is_strict_price:
+            break
         mode = str(ov.get("mode") or "auto")
         if mode == "auto":
             continue
         item = market_by_eng.get(eng, {"engname": eng, "item_name": eng, "category": ""})
-        handled_engnames.add(eng)
         stats["pinned_items"] += 1
 
+        if mode == "stage_select":
+            stage_select_items.append((eng, ov, item))
+            continue
+
+        handled_engnames.add(eng)
         if mode == "fixed_hide":
             pinned_blocks.append(
                 format_rule_block(
@@ -1057,7 +1091,7 @@ def build_stage_filter_text(
         )
 
     if pinned_blocks:
-        out.append("# -------------------------- 用户固定单品配置 (不随物价变化) -------------------------- #")
+        out.append("# -------------------------- 用户固定单品锁定 (最高优先级) -------------------------- #")
         out.append("")
         out.extend(b + "\n" for b in pinned_blocks)
 
@@ -1137,10 +1171,10 @@ def build_stage_filter_text(
         )
         style_for_block = dict(r)
         # If this is a single-item rule and the user set a per-item sound or minimap override
-        # in the Market tab (mode == "auto"), apply those overrides cleanly onto the rule style.
+        # in the Market tab (mode in auto/stage_select), apply those overrides cleanly onto the rule style.
         if len(bts) == 1 and bts[0] in item_overrides:
             ov_single = item_overrides[bts[0]] or {}
-            if str(ov_single.get("mode") or "auto") == "auto":
+            if str(ov_single.get("mode") or "auto") in ("auto", "stage_select"):
                 style_for_block = _apply_market_item_minimap(style_for_block, ov_single)
                 ov_sm = str(ov_single.get("sound_mode") or "auto").lower()
                 if ov_sm == "none":
@@ -1168,16 +1202,21 @@ def build_stage_filter_text(
                 )
             )
 
-    # 2A: Fixed Show / Fixed Hide rules (both market and custom/base rules, across all stages)
+    # 2A: Fixed Show / Fixed Hide rules AND user-created custom rules (rule_custom_*)
+    # Emit BEFORE built-in stage_select defaults (2B-2) so user custom rules ALWAYS take effect!
     for r in rules:
         pm = r.get("price_mode", "stage_default")
         if pm == "fixed_show":
             _emit_priority_rule(r, "Show", "[固定规则] ", lock_basetypes=True)
         elif pm == "fixed_hide":
             _emit_priority_rule(r, "Hide", "[固定规则] ", lock_basetypes=True)
+        elif str(r.get("id") or "").startswith("rule_custom_") and pm == "stage_default":
+            act = (r.get("stage_actions") or {}).get(stage_id, r.get("action", "Show"))
+            _emit_priority_rule(r, act, "[自定义规则] ", lock_basetypes=True)
 
     # 2B: Special-condition stack rules (e.g. StackSize >= 3 Exalted Orb in MF) MUST precede
     # unconditional stage_default Hide rules for the same BaseType!
+    # (In strict Pure-Price stage, mark them handled so they don't leak into Layer 4 unless user fixed them in 2A.)
     for r in rules:
         if r["id"] in priority_base_ids:
             continue
@@ -1192,13 +1231,160 @@ def build_stage_filter_text(
         if pm == "auto" and bool(r.get("is_market_linked")) and (
             _has_meaningful_special_conditions(stage_conds) or has_row_special
         ):
+            if is_strict_price:
+                priority_base_ids.add(r["id"])
+                continue
             act = (r.get("stage_actions") or {}).get(stage_id, r.get("action", "Show"))
             _emit_priority_rule(r, act, "[堆叠优先] ", lock_basetypes=False)
 
-    # 2C: Market-linked rules explicitly set to stage_default (Jianxin stage-aware core currencies
-    # like 点金石/瓦尔宝珠/崇高石/工匠石/棱镜, or user-detached rules)
+    # 2B-2: Manual stage-selected market items (curated utility orbs / gems / flux & user-clicked
+    # per-item stage overrides). Strictly follows saved stages[stage_id], never overridden by cutoffs.
+    # Runs right AFTER fixed/custom rules (2A) & stack-priority rules (2B) so user custom rules
+    # and StackSize >= 3 stacks ALWAYS win.
+
+    # Detect single-item conditional stage_default Show rules (e.g. Scroll of Wisdom AreaLevel < 25 in Campaign)
+    # so stage_select Show in that stage gracefully delegates to the conditional rule + its fallback,
+    # while turning the stage OFF in Market still cleanly hides the item!
+    conditional_stage_show_bts: set[str] = set()
     for r in rules:
         if r["id"] in priority_base_ids:
+            continue
+        if r.get("price_mode", "stage_default") != "stage_default":
+            continue
+        r_act = (r.get("stage_actions") or {}).get(stage_id, r.get("action", "Show"))
+        if r_act != "Show":
+            continue
+        r_sc = (r.get("stage_conditions") or {}).get(stage_id, r.get("extra_conditions") or [])
+        if _has_meaningful_special_conditions(r_sc):
+            for bt in r.get("base_types") or []:
+                conditional_stage_show_bts.add(bt)
+
+    def _base_gem_rule_shows(gem_eng: str) -> bool | None:
+        """Return whether existing stage_default gem rules (rule_0139..0144) Show/Hide this Uncut Gem."""
+        for r in rules:
+            if r["id"] in priority_base_ids or r.get("price_mode", "stage_default") != "stage_default":
+                continue
+            r_bts = r.get("base_types") or []
+            if not r_bts:
+                continue
+            matched = False
+            if r.get("base_type_exact"):
+                matched = gem_eng in r_bts
+            else:
+                matched = any(bt in gem_eng for bt in r_bts)
+            if matched:
+                return (r.get("stage_actions") or {}).get(stage_id, r.get("action", "Show")) == "Show"
+        return None
+
+    deferred_stage_hide_items: list[tuple[str, dict[str, Any]]] = []
+    stage_show_groups: dict[tuple[Any, ...], list[tuple[str, dict[str, Any], dict[str, Any]]]] = defaultdict(list)
+    for eng, ov, item in stage_select_items:
+        if eng in handled_engnames or eng in locked_by_rule:
+            continue
+        stages_map = ov.get("stages") or {}
+        is_shown = bool(stages_map.get(stage_id, True))
+        floor_tid = str(ov.get("min_tier_id") or ov.get("tier_id") or "").strip()
+        has_custom_media = (
+            str(ov.get("sound_mode") or "auto").lower() in ("none", "custom")
+            or bool(ov.get("minimap_override"))
+        )
+
+        # Smart delegation for Uncut Skill/Spirit/Support Gems (Level N) and Thaumaturgic Flux (Level 1..19):
+        # When Show/Hide matches base rules (rule_0139..0144 / rule_0123) and there is no custom
+        # floor/sound/minimap override, defer cleanly to base rules (keeps dedicated styling).
+        if _SYNTHETIC_LEVEL_GEM_RE.match(eng) or _SYNTHETIC_LEVEL_FLUX_RE.match(eng):
+            base_shows = _base_gem_rule_shows(eng)
+            if base_shows is not None and is_shown == base_shows and not floor_tid and not has_custom_media:
+                continue
+
+        # Smart delegation for conditional stage_default rules (e.g. Scroll of Wisdom AreaLevel < 25 in Campaign):
+        # If stage is ON with no floor override, let the conditional Show rule + fallback Hide rule handle it!
+        if is_shown and not floor_tid and eng in conditional_stage_show_bts:
+            continue
+
+        if not is_shown:
+            deferred_stage_hide_items.append((eng, item))
+            continue
+        handled_engnames.add(eng)
+        auto_tier = resolve_item_tier(item, sorted_tiers, divine_rate, chaos_rate) or (
+            sorted_tiers[-1] if sorted_tiers else {}
+        )
+        floor_tier = tier_by_id.get(floor_tid) if floor_tid else None
+        if floor_tier is not None and auto_tier:
+            auto_idx = tier_rank.get(auto_tier.get("id", ""), len(sorted_tiers))
+            floor_idx = tier_rank.get(floor_tier.get("id", ""), len(sorted_tiers))
+            tier = floor_tier if floor_idx < auto_idx else auto_tier
+        else:
+            tier = floor_tier or auto_tier
+        t_idx = tier_rank.get(tier.get("id", ""), len(sorted_tiers) - 1 if sorted_tiers else 0)
+        sf, sv = _pick_sound_for_item(
+            item,
+            tier,
+            base_sound_map,
+            t_idx,
+            available_sounds=available_sounds,
+            item_override=ov,
+            base_sound_patterns=base_sound_patterns,
+        )
+        style = _apply_market_item_minimap(dict(tier), ov)
+        style["sound_file"] = sf
+        style["sound_volume"] = sv
+        tag_prefix = "[按阶段显示]"
+        gkey = (
+            tag_prefix,
+            str(tier.get("id") or ""),
+            sf,
+            sv,
+            style.get("minimap_size"),
+            style.get("minimap_color"),
+            style.get("minimap_shape"),
+            style.get("play_effect"),
+        )
+        stage_show_groups[gkey].append((eng, item, style))
+
+    for gkey, group_entries in stage_show_groups.items():
+        tag_prefix = gkey[0]
+        for i in range(0, len(group_entries), 25):
+            chunk = group_entries[i : i + 25]
+            names_preview = "、".join(it.get("item_name", e) for e, it, _ in chunk[:4])
+            if len(chunk) > 4:
+                names_preview += f" 等{len(chunk)}项"
+            priority_blocks.append(
+                format_rule_block(
+                    action="Show",
+                    title=f"{tag_prefix} {names_preview}",
+                    base_types=[e for e, _, _ in chunk],
+                    base_type_exact=True,
+                    style=chunk[0][2],
+                    sound_prefix=sound_prefix,
+                    available_sounds=available_sounds,
+                )
+            )
+
+    if deferred_stage_hide_items:
+        for eng, item in deferred_stage_hide_items:
+            handled_engnames.add(eng)
+        for i in range(0, len(deferred_stage_hide_items), 30):
+            chunk = deferred_stage_hide_items[i : i + 30]
+            names_preview = "、".join(it.get("item_name", e) for e, it in chunk[:4])
+            if len(chunk) > 4:
+                names_preview += f" 等{len(chunk)}项"
+            priority_blocks.append(
+                format_rule_block(
+                    action="Hide",
+                    title=f"[按阶段隐藏] {names_preview}",
+                    base_types=[e for e, _ in chunk],
+                    base_type_exact=True,
+                    style={"font_size": 24, "disable_drop_sound": True},
+                )
+            )
+
+    # 2C: Remaining market-linked rules explicitly set to stage_default (e.g. Scroll of Wisdom AreaLevel<25,
+    # 卓越维金, or user-detached rules). NEVER promote bottom category fallbacks (rule_fallback_*) here!
+    for r in rules:
+        if r["id"] in priority_base_ids:
+            continue
+        if str(r.get("id") or "").startswith("rule_fallback_") or r.get("section") in ("类别兜底保护", "新品与兜底保护"):
             continue
         pm = r.get("price_mode", "stage_default")
         if pm == "stage_default":
@@ -1210,6 +1396,15 @@ def build_stage_filter_text(
                 bool(rule_bts) and all(bt in market_by_eng for bt in rule_bts)
             )
             if touches_market:
+                # In strict Pure-Price stage, pure priced currency rules (like Scroll of Wisdom) defer to Layer 3;
+                # non-priced gear/verisium/gem rules still respect their stage_actions["price_only"] toggle!
+                if is_strict_price and rule_bts and all(
+                    bt in market_by_eng
+                    and (market_by_eng[bt].get("price_e") is not None or market_by_eng[bt].get("price_d") is not None)
+                    for bt in rule_bts
+                ):
+                    priority_base_ids.add(r["id"])
+                    continue
                 act = (r.get("stage_actions") or {}).get(stage_id, r.get("action", "Show"))
                 _emit_priority_rule(r, act, "[按阶段规则] ", lock_basetypes=True, skip_locked=True)
 
@@ -1220,46 +1415,84 @@ def build_stage_filter_text(
 
     # ------------------------------------------------------------------
     # LAYER 3: Dynamic Market Price Tiers (powered by poecurrency.top)
-    # Newly discovered / template-new items get dedicated standalone rule blocks
-    # with inferred POE2 Class so no newly added item is ever missed or buried!
     # ------------------------------------------------------------------
     covered_by_dynamic: set[str] = set(handled_engnames) | set(locked_by_rule)
     if market_items and sorted_tiers:
         # Group: (tier_id, sound_file, sound_volume, mm_size, mm_color, mm_shape) -> list of items
         grouped_show: dict[tuple[str, str, int, str, str, str], list[dict[str, Any]]] = defaultdict(list)
-        standalone_new_items: list[tuple[dict[str, Any], dict[str, Any], str, int, dict[str, Any] | None]] = []
         hidden_items: list[dict[str, Any]] = []
+        splinter_stack_protections: list[tuple[dict[str, Any], int, dict[str, Any] | None]] = []
+
+        # Track BaseTypes already styled by dedicated stage_default rules (e.g. Liquid Verisium in 卓越维金,
+        # Lavish/Ornate/Banded/Signet/Revelatory Wombgift in 孕育赠礼) so unpriced catalog entries defer cleanly
+        # to their dedicated rules unless customized or priced!
+        dedicated_stage_rule_bts: set[str] = set()
+        for r in rules:
+            if r["id"] in priority_base_ids or r.get("price_mode", "stage_default") != "stage_default":
+                continue
+            for bt in r.get("base_types") or []:
+                dedicated_stage_rule_bts.add(bt)
 
         for item in market_items:
             eng = item["engname"]
             if eng in handled_engnames or eng in locked_by_rule:
                 continue
-            # Skip synthetic "(Level N)" Uncut Gem entries from market snapshots — in POE2 the real
-            # BaseType is "Uncut Skill/Spirit/Support Gem" + ItemLevel, already handled by base gem rules!
-            if _SYNTHETIC_LEVEL_GEM_RE.match(eng):
+            # Skip level-specific Uncut Gem & Flux (Level 1..19) entries in Layer 3 — handled by base gem/flux rules
+            # (or explicit Layer 2B-2 overrides when user toggles them or HV guard triggers).
+            if _SYNTHETIC_LEVEL_GEM_RE.match(eng) or _SYNTHETIC_LEVEL_FLUX_RE.match(eng):
                 continue
             price_e = item.get("price_e")
             price_d = item.get("price_d")
+            ov = item_overrides.get(eng)
+            has_custom_media = bool(
+                ov
+                and (
+                    str(ov.get("sound_mode") or "auto").lower() in ("none", "custom")
+                    or bool(ov.get("minimap_override"))
+                )
+            )
             if price_e is None and price_d is None:
-                continue
-
-            eff_e = float(price_e) if price_e is not None else _to_exalted(float(price_d), "d", divine_rate, chaos_rate)
-            is_newly_added = bool(item.get("is_new") or item.get("is_template_new"))
-
-            if eff_e < min_cutoff_e:
-                if hide_below_min:
+                # Official CN Trade2 catalog item with no live quote yet:
+                # defer to dedicated rule if one exists and untouched.
+                if item.get("source") != "trade2_cn_static":
+                    continue
+                if eng in dedicated_stage_rule_bts and (is_strict_price or not has_custom_media):
+                    continue
+                if is_strict_price and min_cutoff_e > 0.0:
                     hidden_items.append(item)
                     covered_by_dynamic.add(eng)
                     continue
-                # When hide_below_min is False (e.g. Endgame stage), do NOT skip dynamic pricing:
-                # let low-value items fall through to their matching price tier (e.g. tier_low <1C)
-                # so user edits to tier_low take effect cleanly!
-
-            tier = resolve_item_tier(item, sorted_tiers, divine_rate, chaos_rate)
-            if tier is None:
+                auto_tier = sorted_tiers[-1]
+            else:
+                eff_e = (
+                    float(price_e)
+                    if price_e is not None
+                    else _to_exalted(float(price_d), "d", divine_rate, chaos_rate)
+                )
+                if min_cutoff_e > 0.0 and eff_e < min_cutoff_e:
+                    if (
+                        not is_strict_price
+                        and eng.lower().endswith("splinter")
+                        and infer_poe2_item_class(eng, str(item.get("category") or "")) == "Stackable Currency"
+                    ):
+                        min_stack = max(5, min(10, math.ceil(min_cutoff_e / eff_e))) if eff_e > 0.0 else 10
+                        splinter_stack_protections.append((item, min_stack, ov))
+                    hidden_items.append(item)
+                    covered_by_dynamic.add(eng)
+                    continue
+                auto_tier = resolve_item_tier(item, sorted_tiers, divine_rate, chaos_rate)
+            if auto_tier is None:
                 continue
 
-            ov = item_overrides.get(eng)
+            floor_tid = str((ov or {}).get("min_tier_id") or "").strip()
+            floor_tier = tier_by_id.get(floor_tid) if floor_tid else None
+            if floor_tier is not None:
+                auto_idx = tier_rank.get(auto_tier.get("id", ""), len(sorted_tiers))
+                floor_idx = tier_rank.get(floor_tier.get("id", ""), len(sorted_tiers))
+                tier = floor_tier if floor_idx < auto_idx else auto_tier
+            else:
+                tier = auto_tier
+
             t_idx = tier_rank.get(tier["id"], 0)
             sf, sv = _pick_sound_for_item(
                 item,
@@ -1275,37 +1508,10 @@ def build_stage_filter_text(
             mm_color = str(eff_style.get("minimap_color") or "") if mm_size else ""
             mm_shape = str(eff_style.get("minimap_shape") or "") if mm_size else ""
 
-            if is_newly_added:
-                standalone_new_items.append((item, tier, sf, sv, ov))
-            else:
-                grouped_show[(tier["id"], sf, sv, mm_size, mm_color, mm_shape)].append(item)
+            grouped_show[(tier["id"], sf, sv, mm_size, mm_color, mm_shape)].append(item)
             covered_by_dynamic.add(eng)
 
-        if standalone_new_items:
-            standalone_new_items.sort(key=lambda tup: -(tup[0].get("price_e") or 0.0))
-            out.append("# -------------------------- 新增物品独立规则 (自动识别类别，防止遗漏) -------------------------- #")
-            out.append("")
-            for item, tier, sf, sv, ov in standalone_new_items:
-                stats["dynamic_shown"] += 1
-                inferred_cls = item.get("inferred_class") or infer_poe2_item_class(item["engname"], item.get("category", ""))
-                tag_lbl = "本次新增" if item.get("is_new") else "新收录"
-                style = _apply_market_item_minimap(dict(tier), ov)
-                style["sound_file"] = sf
-                style["sound_volume"] = sv
-                out.append(
-                    format_rule_block(
-                        action="Show",
-                        title=f"[{tag_lbl}·{inferred_cls}·{tier['name_zh']}] {item['item_name']} ({_format_price_label(item)})",
-                        base_types=[item["engname"]],
-                        base_type_exact=True,
-                        style=style,
-                        sound_prefix=sound_prefix,
-                        available_sounds=available_sounds,
-                    )
-                )
-                out.append("")
-
-        out.append("# -------------------------- 动态市场物价分级 (自动随行情更新) -------------------------- #")
+        out.append(f"# -------------------------- {BRAND_NAME_ZH} · 动态市场物价分级 (自动随行情更新) -------------------------- #")
         out.append("")
 
         for tier in sorted_tiers:
@@ -1347,16 +1553,52 @@ def build_stage_filter_text(
                 )
                 out.append("")
 
+        if splinter_stack_protections:
+            splinter_stack_protections.sort(key=lambda tup: tup[0]["engname"])
+            for sp_item, sp_min_stack, sp_ov in splinter_stack_protections:
+                sp_eff_e = float(sp_item.get("price_e") or 0.0) * sp_min_stack
+                sp_tier = resolve_item_tier(
+                    {"price_e": sp_eff_e}, sorted_tiers, divine_rate, chaos_rate
+                ) or sorted_tiers[-1]
+                sp_t_idx = tier_rank.get(sp_tier["id"], len(sorted_tiers) - 1)
+                sp_sf, sp_sv = _pick_sound_for_item(
+                    sp_item,
+                    sp_tier,
+                    base_sound_map,
+                    sp_t_idx,
+                    available_sounds=available_sounds,
+                    item_override=sp_ov,
+                    base_sound_patterns=base_sound_patterns,
+                )
+                sp_style = _apply_market_item_minimap(dict(sp_tier), sp_ov)
+                sp_style["sound_file"] = sp_sf
+                sp_style["sound_volume"] = sp_sv
+                out.append(
+                    format_rule_block(
+                        action="Show",
+                        title=f"[碎片堆叠保护] {sp_item['item_name']} (堆叠 >= {sp_min_stack})",
+                        classes=["Stackable Currency"],
+                        base_types=[sp_item["engname"]],
+                        base_type_exact=True,
+                        extra_conditions=[f"StackSize >= {sp_min_stack}"],
+                        style=sp_style,
+                        sound_prefix=sound_prefix,
+                        available_sounds=available_sounds,
+                    )
+                )
+                out.append("")
+
         if hidden_items:
             hidden_items.sort(key=lambda x: x["engname"])
             stats["dynamic_hidden"] += len(hidden_items)
+            hide_tag = "[纯价格门槛隐藏]" if is_strict_price else "[门槛隐藏]"
             # Chunk into batches of 40 BaseTypes for readability
             for i in range(0, len(hidden_items), 40):
                 chunk = hidden_items[i : i + 40]
                 out.append(
                     format_rule_block(
                         action="Hide",
-                        title=f"[物价隐藏 < {stage.get('min_price', 0)}{cutoff_unit_label}] 批次 {i // 40 + 1} ({len(chunk)}项)",
+                        title=f"{hide_tag} 批次 {i // 40 + 1} ({len(chunk)}项)",
                         base_types=[x["engname"] for x in chunk],
                         base_type_exact=True,
                         style={
@@ -1408,8 +1650,10 @@ def build_stage_filter_text(
         "稀有装备": 7,
         "魔法装备(等级40)": 8,
         "魔法装备": 9,
+        "魔法装备(40级后兜底)": 9,
         "普通装备(等级20)": 10,
         "普通装备": 11,
+        "普通装备(20级后兜底)": 11,
     }
     ordered_rules: list[dict[str, Any]] = []
     idx_r = 0
@@ -1515,6 +1759,16 @@ def build_stage_filter_text(
                 )
             )
             out.append("")
+
+    out.extend(
+        [
+            "# ======================================================================== #",
+            f"#   [KaKaFilter::End] {BRAND_NAME_ZH} ({BRAND_NAME_EN}) · 原创动态物价过滤方案",
+            f"#   Copyright (c) 2026 {BRAND_NAME_ZH} ({BRAND_NAME_EN}) · 免费开源 · 仅限非盈利分享",
+            "#   严禁商业售卖、付费打包及去除署名二次发布",
+            "# ======================================================================== #",
+        ]
+    )
 
     return "\n".join(out).rstrip() + "\n", stats
 

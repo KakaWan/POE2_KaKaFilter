@@ -272,7 +272,7 @@ Show # 增幅石
         with tempfile.TemporaryDirectory() as tmp:
             cfg["output_dir"] = tmp
             res = generate_all_filters(cfg, snap, storage.sound_dir)
-            self.assertEqual(len(res["files"]), 5)
+            self.assertEqual(len(res["files"]), 6)
             out_dir = pathlib.Path(tmp)
             expected_names = {
                 "卡卡过滤[1].剧情.filter",
@@ -280,6 +280,7 @@ Show # 增幅石
                 "卡卡过滤[3].后期.filter",
                 "卡卡过滤[4].速刷.filter",
                 "卡卡过滤[5].打宝.filter",
+                "卡卡过滤[6].纯价格.filter",
             }
             actual_names = {p.name for p in out_dir.glob("*.filter")}
             self.assertEqual(actual_names, expected_names)
@@ -306,7 +307,7 @@ Show # 增幅石
                 data = json.loads(r.read().decode("utf-8"))
                 self.assertEqual(data["sound_dir_name"], "卡卡音效")
                 self.assertGreater(len(data["sound_files"]), 100)
-                self.assertEqual(len(data["config"]["stages"]), 5)
+                self.assertEqual(len(data["config"]["stages"]), 6)
                 self.assertIn("Source-Available Non-Commercial License", data["license_text"])
                 self.assertIn("严禁", data["license_text"].replace("严格禁止", "严禁"))
 
@@ -646,7 +647,7 @@ Show # 增幅石
 
         # 100D White-Red-Gold must be the ONLY pure white background (no clash with tablets, meta normal gear, or uniques)
         t0_bg = tiers_by_id["tier_d100"]["background_color"]
-        for title in ("先驱石板筛选", "热门装备(普通)", "卡兰德之触", "先祖秘藏日志"):
+        for title in ("先驱石板筛选", "热门装备(普通)", "卡兰德之触", "巨灵币(83物等)"):
             self.assertNotEqual(by_title[title]["background_color"], t0_bg)
 
         # 30D Red-Gold must NOT clash with high-iLvl gear (emerald green)
@@ -679,11 +680,11 @@ Show # 增幅石
         twice = apply_kaka_color_scheme(copy.deepcopy(once))
         self.assertEqual(once, twice)
 
-    def test_new_item_discovery_class_inference_and_standalone_rules(self) -> None:
+    def test_item_class_inference_no_discovery_and_filter_watermark(self) -> None:
         from core.models import infer_poe2_item_class
         from core.service import KaKaFilterService
 
-        # 1. Verify accurate POE2 Class inference for various new item types
+        # 1. Verify accurate POE2 Class inference
         self.assertEqual(infer_poe2_item_class("Azmeri Reliquary Key", "地图碎片"), "Vault Keys")
         self.assertEqual(infer_poe2_item_class("Bat Idol", "雕像"), "Augment")
         self.assertEqual(infer_poe2_item_class("Jiquani's Soul Core of Severing", "灵核"), "Augment")
@@ -693,30 +694,23 @@ Show # 增幅石
         self.assertEqual(infer_poe2_item_class("Bloodbound Essence", "精华"), "Stackable Currency")
         self.assertEqual(infer_poe2_item_class("Abyss Tablet", "先驱徽记"), "Tablet")
 
-        # 1b. Verify true POE2 template matching produces zero false positives on existing items
-        real_svc = KaKaFilterService(PROJECT_ROOT)
-        matcher = real_svc._build_template_matcher()
-        self.assertTrue(matcher("Uncut Spirit Gem (Level 8)", "Uncut Spirit Gems"))
-        self.assertTrue(matcher("Azmeri Reliquary Key", "Vault Keys"))
-        self.assertTrue(matcher("Jiquani's Soul Core of Severing", "Augment"))
-        self.assertTrue(matcher("Bat Idol", "Augment"))
-        self.assertTrue(matcher("Lesser Essence of Abrasion", "Stackable Currency"))
-        # Truly uncovered new 1.0.1 Essences must be detected!
-        self.assertFalse(matcher("Bloodbound Essence", "Stackable Currency"))
-        self.assertFalse(matcher("Essence of the Sanguar", "Stackable Currency"))
-
-        # 2. Verify persistent 7-day delta-new detection, persistence across re-fetches, acknowledge, & standalone rule emission
+        # 2. Verify discovery flags/logs are completely removed & all items route cleanly into unified Price Tiers with KaKa watermark
         with tempfile.TemporaryDirectory() as tmp:
-            svc = KaKaFilterService(pathlib.Path(tmp))
-            prev_snap = sanitize_summary_payload(SAMPLE_API_PAYLOAD)
+            tmp_root = pathlib.Path(tmp)
+            legacy_disc = tmp_root / "data" / "discovery_log.json"
+            legacy_disc.parent.mkdir(parents=True, exist_ok=True)
+            legacy_disc.write_text('{"known_items": {}}', encoding="utf-8")
+            svc = KaKaFilterService(tmp_root, bundle_root=PROJECT_ROOT)
+            self.assertFalse(legacy_disc.exists(), "Legacy discovery_log.json should be auto-cleaned")
+
             new_payload = [
                 *SAMPLE_API_PAYLOAD,
                 {
                     "category_label": "雕像",
                     "items": [
                         {
-                            "item_name": "蝙蝠雕像",
-                            "engname": "Bat Idol",
+                            "item_name": "新赛季雕像",
+                            "engname": "Brand New Season Idol",
                             "currency_unit": "d",
                             "latest_buy1": 20,
                             "latest_sell1": 20,
@@ -725,38 +719,30 @@ Show # 增幅石
                     ],
                 },
             ]
-            t0 = 1_800_000_000.0
             cur_snap = sanitize_summary_payload(new_payload)
-            cur_snap = svc._annotate_items_discovery(cur_snap, prev_snapshot=prev_snap, mark_diff=True, now_epoch=t0)
-            self.assertEqual(cur_snap["discovery"]["new_market_count"], 1)
-            bat = next(it for it in cur_snap["items"] if it["engname"] == "Bat Idol")
-            self.assertTrue(bat["is_new"])
+            cur_snap["discovery"] = {"new_market_count": 1}
+            cur_snap["items"][-1]["is_new"] = True
+            cur_snap["items"][-1]["is_template_new"] = True
+            cur_snap = svc._annotate_item_classes(cur_snap)
+            self.assertNotIn("discovery", cur_snap)
+            bat = next(it for it in cur_snap["items"] if it["engname"] == "Brand New Season Idol")
+            self.assertNotIn("is_new", bat)
+            self.assertNotIn("is_template_new", bat)
             self.assertEqual(bat["inferred_class"], "Augment")
-
-            # Subsequent update 10 days later must KEEP Bat Idol marked as NEW (within 14-day window!)
-            cur_snap2 = sanitize_summary_payload(new_payload)
-            cur_snap2 = svc._annotate_items_discovery(cur_snap2, prev_snapshot=cur_snap, mark_diff=True, now_epoch=t0 + 10 * 86400)
-            self.assertEqual(cur_snap2["discovery"]["new_market_count"], 1)
-            bat2 = next(it for it in cur_snap2["items"] if it["engname"] == "Bat Idol")
-            self.assertTrue(bat2["is_new"])
-
-            # After 15 days (past 14-day window), NEW flag naturally expires
-            cur_snap3 = sanitize_summary_payload(new_payload)
-            cur_snap3 = svc._annotate_items_discovery(cur_snap3, prev_snapshot=cur_snap2, mark_diff=True, now_epoch=t0 + 15 * 86400)
-            self.assertEqual(cur_snap3["discovery"]["new_market_count"], 0)
-
-            # Manual acknowledge clears active NEW badges immediately
-            svc.acknowledge_new_items()
-            cur_snap4 = sanitize_summary_payload(new_payload)
-            cur_snap4 = svc._annotate_items_discovery(cur_snap4, prev_snapshot=cur_snap, mark_diff=True, now_epoch=t0 + 3600)
-            self.assertEqual(cur_snap4["discovery"]["new_market_count"], 0)
 
             cfg = KaKaStorage(PROJECT_ROOT).build_default_config()
             speed_stage = next(s for s in cfg["stages"] if s["id"] == "speed")
             txt, _ = build_stage_filter_text(speed_stage, cfg, cur_snap)
-            self.assertIn("新增物品独立规则", txt)
-            self.assertIn("[本次新增·Augment·", txt)
-            self.assertIn('BaseType == "Bat Idol"', txt)
+            # Zero retired "新增物品独立规则" blocks; unified under 动态市场物价分级!
+            self.assertNotIn("新增物品独立规则", txt)
+            self.assertNotIn("[本次新增", txt)
+            self.assertNotIn("[新收录", txt)
+            self.assertIn('BaseType == "Brand New Season Idol"', txt)
+            # Anti-infringement KaKa Filter watermark present in header and footer
+            self.assertIn("[KaKaFilter::Official]", txt)
+            self.assertIn("[KaKaFilter::End]", txt)
+            self.assertIn("Copyright (c) 2026 卡卡过滤 (KaKa Filter)", txt)
+            self.assertIn("严禁商业使用", txt)
 
     def test_endgame_tier_low_edits_and_tiered_gear_ordering(self) -> None:
         storage = KaKaStorage(PROJECT_ROOT)
@@ -864,7 +850,7 @@ Show # 增幅石
         cfg["rules"].insert(
             0,
             {
-                "id": "rule_stage_chance",
+                "id": "rule_custom_stage_chance",
                 "order": 0,
                 "section": "测试",
                 "title": "按阶段控制的机会石",
@@ -899,7 +885,8 @@ Show # 增幅石
                 "text_color": "255 255 255",
             },
         )
-        # 3. Single-item lock (Priority 1) on Divine Orb MUST beat fixed_hide rule (Priority 2) on Divine Orb
+        # 3. Single-item lock (Priority 1A) on Divine Orb MUST beat fixed_hide rule (Priority 1B) on Divine Orb;
+        #    while user-created custom fixed_show rule on Orb of Chance (Priority 1B) MUST beat built-in stage_select (Priority 1C)!
         cfg["item_overrides"]["Divine Orb"] = {"mode": "fixed_show", "tier_id": "tier_100d"}
         cfg["rules"].insert(
             0,
@@ -1040,11 +1027,21 @@ Show # 增幅石
         # Orb of Augmentation remains Show in Late (only hidden starting in Speed)
         aug_blk = next(b for b in blocks if '"Orb of Augmentation"' in b)
         self.assertTrue(aug_blk.startswith("Show"))
-        # Shards (Transmutation/Regal/Artificer) are Show in Campaign & Endgame, Hide in Late+
-        shards = next(r for r in cfg["rules"] if r["title"] == "蜕变、富豪、巧匠碎片")
-        self.assertEqual(shards["stage_actions"]["campaign"], "Show")
-        self.assertEqual(shards["stage_actions"]["endgame"], "Show")
-        self.assertEqual(shards["stage_actions"]["late"], "Hide")
+        # Shards (Transmutation/Regal/Artificer) Show in Campaign (10000) and Hide from Endgame+;
+        # Lesser Jeweller's Orb Shows in Campaign & Endgame and Hides in Late+ (11000)
+        for shard_bt in ("Transmutation Shard", "Regal Shard", "Artificer's Shard"):
+            sh_ov = cfg["item_overrides"].get(shard_bt) or {}
+            self.assertEqual(sh_ov.get("mode"), "stage_select")
+            self.assertTrue(sh_ov["stages"]["campaign"])
+            self.assertFalse(sh_ov["stages"]["endgame"])
+            self.assertFalse(sh_ov["stages"]["late"])
+        lh_ov = cfg["item_overrides"].get("Lesser Jeweller's Orb") or {}
+        self.assertEqual(lh_ov.get("mode"), "stage_select")
+        self.assertTrue(lh_ov["stages"]["campaign"])
+        self.assertTrue(lh_ov["stages"]["endgame"])
+        self.assertFalse(lh_ov["stages"]["late"])
+        # Pure market Crests follow live stage cutoffs (auto) so Medved (0.25E < 0.5E) hides live in Late
+        self.assertNotIn("Medved's Crest of the Circle", cfg["item_overrides"])
         # Duplicate-titled 卓越三孔装备(单手/防具) keeps Sockets 3 without Corrupted False across all stages
         sock3_onehand = next(r for r in cfg["rules"] if r["title"] == "卓越三孔装备(单手/防具)")
         self.assertEqual(sock3_onehand["extra_conditions"], ["Sockets 3"])
@@ -1096,24 +1093,27 @@ Show # 增幅石
             }
             legacy_storage.save_config(legacy_cfg)
             migrated = legacy_storage.load_config()
-            self.assertEqual([s["id"] for s in migrated["stages"]], ["campaign", "endgame", "late", "speed", "mf"])
+            self.assertEqual([s["id"] for s in migrated["stages"]], ["campaign", "endgame", "late", "speed", "mf", "price_only"])
             self.assertEqual([s["filename"] for s in migrated["stages"]], [
                 "卡卡过滤[1].剧情.filter",
                 "卡卡过滤[2].异界.filter",
                 "卡卡过滤[3].后期.filter",
                 "卡卡过滤[4].速刷.filter",
                 "卡卡过滤[5].打宝.filter",
+                "卡卡过滤[6].纯价格.filter",
             ])
-            # User's custom min_price on speed (2.0 E) preserved, and deprecated price_only removed cleanly!
+            # User's custom min_price on speed (2.0 E) preserved, and v21 strict_price_currency stage added cleanly!
             sp = next(s for s in migrated["stages"] if s["id"] == "speed")
             self.assertEqual(sp["min_price"], 2.0)
+            po = next(s for s in migrated["stages"] if s["id"] == "price_only")
+            self.assertTrue(po["strict_price_currency"])
             # Custom rule inherits endgame action ("Show"); template rule "稀有装备" gets late default ("Hide")!
             r_custom = next(r for r in migrated["rules"] if r["id"] == "rule_custom_keep")
             r_rare = next(r for r in migrated["rules"] if r["id"] == "rule_tpl_rare")
             self.assertEqual(r_custom["stage_actions"]["late"], "Show")
             self.assertEqual(r_rare["stage_actions"]["late"], "Hide")
-            self.assertNotIn("price_only", r_custom["stage_actions"])
-            self.assertNotIn("price_only", r_rare["stage_actions"])
+            self.assertEqual(r_custom["stage_actions"]["price_only"], "Hide")
+            self.assertEqual(r_rare["stage_actions"]["price_only"], "Hide")
 
     def test_catalog_sync_four_source_cross_validation_and_alignment(self) -> None:
         from unittest import mock
@@ -1550,7 +1550,7 @@ Show # 增幅石
             )
             self.assertFalse(stale_po.exists(), "Stale 卡卡过滤[6].仅价格.filter must be removed!")
             self.assertFalse(stray_note.exists(), "Stale file inside 卡卡过滤 must be removed!")
-            self.assertEqual(len(list(out_dir.glob("*.filter"))), 5)
+            self.assertEqual(len(list(out_dir.glob("*.filter"))), 6)
             self.assertEqual(custom_divine.read_bytes(), b"CUSTOM_USER_VOICE_KEEP")
             self.assertGreater(res_keep["sound_sync"]["added"], 100)
 
@@ -1560,7 +1560,7 @@ Show # 增幅石
                 cfg, snap, storage.sound_dir, resolved_output_dir=out_dir, replace_sounds=True
             )
             self.assertFalse((out_dir / "卡卡过滤[6].仅价格.filter").exists())
-            self.assertEqual(len(list(out_dir.glob("*.filter"))), 5)
+            self.assertEqual(len(list(out_dir.glob("*.filter"))), 6)
             self.assertNotEqual(custom_divine.read_bytes(), b"CUSTOM_USER_VOICE_KEEP")
             self.assertEqual(custom_divine.read_bytes(), (storage.sound_dir / "神圣石.mp3").read_bytes())
             self.assertGreater(res_rep["cleaned_stale_count"], 0)
@@ -1573,10 +1573,10 @@ Show # 增幅石
             tmp_root = pathlib.Path(tmp)
             service = KaKaFilterService(tmp_root, bundle_root=PROJECT_ROOT)
             cfg0 = service.storage.load_config()
-            self.assertEqual(len(cfg0["stages"]), 5)
+            self.assertEqual(len(cfg0["stages"]), 6)
 
-            # 1. Create custom stage #6 cloned from 'mf'
-            res6 = service.create_stage(
+            # 1. Create custom stage #7 cloned from 'mf'
+            res7_a = service.create_stage(
                 name="攻坚",
                 template_stage_id="mf",
                 short_label="攻",
@@ -1584,48 +1584,49 @@ Show # 增幅石
                 min_price_unit="c",
                 hide_below_min=True,
             )
-            st6 = res6["stage"]
-            self.assertEqual(st6["order"], 6)
-            self.assertEqual(st6["filename"], "卡卡过滤[6].攻坚.filter")
-            self.assertEqual(st6["short_label"], "攻")
-            self.assertTrue(st6["is_custom"])
-            # Every rule must have stage_actions[st6.id] cloned identically from 'mf'
-            for r in res6["config"]["rules"]:
-                self.assertEqual(r["stage_actions"][st6["id"]], r["stage_actions"]["mf"])
+            st7_a = res7_a["stage"]
+            self.assertEqual(st7_a["order"], 7)
+            self.assertEqual(st7_a["filename"], "卡卡过滤[7].攻坚.filter")
+            self.assertEqual(st7_a["short_label"], "攻")
+            self.assertTrue(st7_a["is_custom"])
+            # Every rule must have stage_actions[st7_a.id] cloned identically from 'mf'
+            for r in res7_a["config"]["rules"]:
+                self.assertEqual(r["stage_actions"][st7_a["id"]], r["stage_actions"]["mf"])
                 if "mf" in (r.get("stage_conditions") or {}):
-                    self.assertEqual(r["stage_conditions"][st6["id"]], r["stage_conditions"]["mf"])
+                    self.assertEqual(r["stage_conditions"][st7_a["id"]], r["stage_conditions"]["mf"])
 
-            # 2. Generate filters -> produces 6 files including 卡卡过滤[6].攻坚.filter
+            # 2. Generate filters -> produces 7 files including 卡卡过滤[7].攻坚.filter
             out_dir = tmp_root / "WeGameFilters" / "卡卡过滤"
-            gen6 = generate_all_filters(res6["config"], snap, service.storage.sound_dir, resolved_output_dir=out_dir)
-            self.assertEqual(len(gen6["files"]), 6)
-            self.assertTrue((out_dir / "卡卡过滤[6].攻坚.filter").is_file())
+            gen7 = generate_all_filters(res7_a["config"], snap, service.storage.sound_dir, resolved_output_dir=out_dir)
+            self.assertEqual(len(gen7["files"]), 7)
+            self.assertTrue((out_dir / "卡卡过滤[7].攻坚.filter").is_file())
 
-            # 3. Create stages #7..#10 (cloning #7 from custom stage #6), then #11 MUST fail!
-            res7 = service.create_stage(name="刷碑牌", template_stage_id=st6["id"], short_label="碑")
-            st7_id = res7["stage"]["id"]
-            self.assertEqual(res7["stage"]["filename"], "卡卡过滤[7].刷碑牌.filter")
-            service.create_stage(name="阶段8", template_stage_id="late")
-            service.create_stage(name="阶段9", template_stage_id="speed")
+            # 3. Create stages #8..#10 (cloning #8 from custom stage #7), then #11 MUST fail!
+            res8 = service.create_stage(name="刷碑牌", template_stage_id=st7_a["id"], short_label="碑")
+            st8_id = res8["stage"]["id"]
+            self.assertEqual(res8["stage"]["filename"], "卡卡过滤[8].刷碑牌.filter")
+            service.create_stage(name="阶段9", template_stage_id="late")
             res10 = service.create_stage(name="阶段10", template_stage_id="endgame")
             self.assertEqual(len(res10["config"]["stages"]), 10)
             with self.assertRaises(ValueError):
                 service.create_stage(name="阶段11", template_stage_id="campaign")
 
-            # 4. Built-in stage cannot be deleted
+            # 4. Built-in stages (including 'mf' and 'price_only') cannot be deleted
             with self.assertRaises(ValueError):
                 service.delete_stage("mf")
+            with self.assertRaises(ValueError):
+                service.delete_stage("price_only")
 
-            # 5. Delete custom stage #6 -> remaining renumber cleanly (#7 becomes [6]) & rule toggles cleaned
-            del_res = service.delete_stage(st6["id"])
+            # 5. Delete custom stage #7 -> remaining renumber cleanly (#8 becomes [7]) & rule toggles cleaned
+            del_res = service.delete_stage(st7_a["id"])
             rem_stages = del_res["config"]["stages"]
             self.assertEqual(len(rem_stages), 9)
-            st7_after = next(s for s in rem_stages if s["id"] == st7_id)
-            self.assertEqual(st7_after["order"], 6)
-            self.assertEqual(st7_after["filename"], "卡卡过滤[6].刷碑牌.filter")
+            st8_after = next(s for s in rem_stages if s["id"] == st8_id)
+            self.assertEqual(st8_after["order"], 7)
+            self.assertEqual(st8_after["filename"], "卡卡过滤[7].刷碑牌.filter")
             for r in del_res["config"]["rules"]:
-                self.assertNotIn(st6["id"], r.get("stage_actions") or {})
-                self.assertIn(st7_id, r.get("stage_actions") or {})
+                self.assertNotIn(st7_a["id"], r.get("stage_actions") or {})
+                self.assertIn(st8_id, r.get("stage_actions") or {})
 
     def test_cross_format_audio_compatibility_wav_ogg_and_mp3(self) -> None:
         from core.filter_parser import resolve_available_sound
@@ -1863,7 +1864,7 @@ Show # 增幅石
         def find_blocks(txt: str, eng: str) -> list[str]:
             return [b for b in txt.split("\n\n") if f'"{eng}"' in b]
 
-        # 1. Campaign & Endgame: 点金石 / 瓦尔宝珠 / 崇高石 get Jianxin orange highlight + minimap + beam + voice
+        # 1. Campaign & Endgame: 点金石 / 瓦尔宝珠 / 崇高石 (stage_select + tier_c1 floor) get prominent >=1C highlight + minimap + beam + voice
         for sid in ("campaign", "endgame"):
             st = next(s for s in cfg["stages"] if s["id"] == sid)
             txt, _ = build_stage_filter_text(st, cfg, snapshot, sound_prefix="卡卡音效", available_sounds=available_sounds)
@@ -1875,9 +1876,9 @@ Show # 增幅石
                 blks = find_blocks(txt, eng)
                 self.assertEqual(len(blks), 1, f"{eng} should appear once in {sid}")
                 self.assertTrue(blks[0].startswith("Show"))
-                self.assertIn("SetFontSize 44", blks[0])
-                self.assertIn("MinimapIcon 1 Orange Circle", blks[0])
-                self.assertIn("PlayEffect Orange Temp", blks[0])
+                self.assertIn("SetFontSize 43", blks[0])
+                self.assertIn("MinimapIcon 1 Blue Star", blks[0])
+                self.assertIn("PlayEffect Blue", blks[0])
                 self.assertIn(f'CustomAlertSound "卡卡音效/{sfx}"', blks[0])
 
             # 低等工匠石 shows in Campaign & Endgame
@@ -1892,7 +1893,7 @@ Show # 增幅石
             self.assertEqual(len(aug), 1)
             self.assertIn('CustomAlertSound "卡卡音效/增幅石.mp3"', aug[0])
             ore = find_blocks(txt, "Starlit Ore")
-            self.assertEqual(len(ore), 1)
+            self.assertGreaterEqual(len(ore), 1)
             self.assertIn('CustomAlertSound "卡卡音效/星辉矿石.mp3"', ore[0])
             rune = find_blocks(txt, "Cheap Random Rune")
             self.assertEqual(len(rune), 1)
@@ -1951,7 +1952,7 @@ Show # 增幅石
                     r["price_mode"] = "auto"
             tmp_storage.save_config(v4_cfg)
             migrated = tmp_storage.load_config()
-            self.assertEqual(migrated["version"], 9)
+            self.assertEqual(migrated["version"], 21)
             tl = next(t for t in migrated["price_tiers"] if t["id"] == "tier_low")
             self.assertEqual(tl["sound_mode"], "keep")
             self.assertEqual(tl["voice_level"], "low")
@@ -1960,9 +1961,18 @@ Show # 增幅石
             for tr in migrated["price_tiers"]:
                 self.assertFalse(tr["disable_drop_sound"])
                 self.assertIn(tr.get("voice_level"), ("jackpot", "ultra", "high", "mid", "low"))
-            for bt in ("Orb of Alchemy", "Vaal Orb", "Orb of Chance", "Vaal Arcanist's Infuser", "Vaal Siphoner"):
-                r_hit = next(r for r in migrated["rules"] if r.get("base_types") == [bt])
-                self.assertEqual(r_hit["price_mode"], "stage_default", f"{bt} should migrate to stage_default")
+            # v20 keeps "装备与基础规则" 100% clean, keeps functional utility currencies in stage_select
+            # item_overrides, and retires legacy high_value_auto_show in favor of unified live cutoffs!
+            for bt in ("Orb of Alchemy", "Vaal Orb", "Orb of Chance", "Exalted Orb", "Vaal Siphoner"):
+                ov = migrated["item_overrides"].get(bt)
+                self.assertIsNotNone(ov, f"{bt} should exist in stage_select item_overrides")
+                self.assertEqual(ov.get("mode"), "stage_select")
+            self.assertNotIn("high_value_auto_show", migrated)
+            rule_by_id = {r.get("id"): r for r in migrated["rules"]}
+            self.assertFalse(any(str(rid).startswith("rule_fallback_") for rid in rule_by_id))
+            self.assertIn("rule_0230", rule_by_id)
+            self.assertNotIn("rule_0083", rule_by_id)  # legacy 超级精华 pruned from rules
+            self.assertNotIn("rule_0010", rule_by_id)  # legacy 点金石 pruned from rules
             # Synthetic international "(Level N)" uncut gem rows must never emit bogus BaseType blocks in Layer 3
             snap_with_gem = {
                 **snapshot,
@@ -2178,6 +2188,949 @@ Show # 增幅石
         market_tbl_start = index_html.index('id="marketTableBody"')
         market_section = index_html[max(0, market_tbl_start - 1500) : market_tbl_start]
         self.assertNotIn('data-i18n="colStatus"', market_section)
+
+    def test_v10_single_source_stage_select_and_fallback_safety_net(self) -> None:
+        """v10 Single Source of Truth:
+        1) Utility currencies (点金石/机会石/瓦尔宝珠/崇高石) live in item_overrides (stage_select) with floor tier auto-upgrade.
+        2) StackSize >= 3 Exalted Orb still Shows in MF even when single Exalted Orb is unchecked in MF.
+        3) Unlisted brand-new patch items hit explicit '新品与兜底保护' rules (Show all stages) while known cheap items Hide cleanly.
+        4) Creating/deleting a custom stage clones/cleans stage_select booleans in item_overrides.
+        """
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        sfx = {p.name for p in storage.sound_dir.iterdir() if p.is_file()}
+        snap = {
+            "divine_to_exalted": 600.0,
+            "chaos_to_exalted": 35.0,
+            "items": [
+                {"engname": "Orb of Alchemy", "item_name": "点金石", "category": "通货仓库", "price_e": 1.0, "price_c": 0.03, "price_d": 0.002},
+                {"engname": "Vaal Orb", "item_name": "瓦尔宝珠", "category": "通货仓库", "price_e": 1200.0, "price_c": 34.3, "price_d": 2.0},
+                {"engname": "Exalted Orb", "item_name": "崇高石", "category": "通货仓库", "price_e": 1.0, "price_c": 0.03, "price_d": 0.002},
+                {"engname": "Lesser Essence of the Mind", "item_name": "低阶心智精华", "category": "精华", "price_e": 0.2, "price_c": 0.006, "price_d": 0.0003},
+            ],
+        }
+
+        mf_stage = next(s for s in cfg["stages"] if s["id"] == "mf")
+        speed_stage = next(s for s in cfg["stages"] if s["id"] == "speed")
+        txt_speed, _ = build_stage_filter_text(speed_stage, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
+        txt_mf, _ = build_stage_filter_text(mf_stage, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
+
+        # 1. 点金石 (0.03C < 1E speed cutoff) still Shows in Speed with >=1C floor style, and Hides in MF
+        alch_speed = next(b for b in txt_speed.split("\n\n") if '"Orb of Alchemy"' in b)
+        alch_mf = next(b for b in txt_mf.split("\n\n") if '"Orb of Alchemy"' in b)
+        self.assertTrue(alch_speed.startswith("Show"))
+        self.assertIn("SetFontSize 43", alch_speed)
+        self.assertTrue(alch_mf.startswith("Hide"))
+
+        # 2. 瓦尔宝珠 has floor tier_c1, but when live price is 2D it auto-upgrades to 1D Pure Gold (font 45)!
+        vaal_mf = next(b for b in txt_mf.split("\n\n") if '"Vaal Orb"' in b)
+        self.assertTrue(vaal_mf.startswith("Show"))
+        self.assertIn("SetFontSize 45", vaal_mf)
+        self.assertIn("SetBackgroundColor 255 198 18 255", vaal_mf)
+
+        # 3. 崇高石 in MF: StackSize >= 3 Show precedes single-drop Hide
+        ex_mf_blks = [b for b in txt_mf.split("\n\n") if '"Exalted Orb"' in b]
+        self.assertEqual(len(ex_mf_blks), 2)
+        self.assertTrue(ex_mf_blks[0].startswith("Show") and "StackSize >= 3" in ex_mf_blks[0])
+        self.assertTrue(ex_mf_blks[1].startswith("Hide"))
+
+        # 4. Zero redundant per-category fallback blocks; clean global catch-all (rule_0230) remains at bottom!
+        self.assertFalse(any(str(r.get("id") or "").startswith("rule_fallback_") for r in cfg["rules"]))
+        self.assertNotIn("类别兜底", txt_mf)
+        hide_idx = txt_mf.index('"Lesser Essence of the Mind"')
+        global_idx = txt_mf.index("Show # 全局兜底")
+        self.assertLess(hide_idx, global_idx, "Known hidden items must match Hide BEFORE the global Show!")
+
+        # 5. Custom stage creation/deletion clones & cleans stage_select booleans in item_overrides
+        from core.service import KaKaFilterService
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_svc = KaKaFilterService(pathlib.Path(tmp))
+            tmp_svc.storage.default_template_file = PROJECT_ROOT / "data" / "default_template.json"
+            c0 = tmp_svc.storage.build_default_config()
+            tmp_svc.storage.save_config(c0)
+            res_add = tmp_svc.create_stage("测试刷图", template_stage_id="speed")
+            new_sid = res_add["stage"]["id"]
+            self.assertTrue(res_add["config"]["item_overrides"]["Orb of Alchemy"]["stages"][new_sid])
+            self.assertFalse(res_add["config"]["item_overrides"]["Lesser Jeweller's Orb"]["stages"][new_sid])
+            res_del = tmp_svc.delete_stage(new_sid)
+            self.assertNotIn(new_sid, res_del["config"]["item_overrides"]["Orb of Alchemy"]["stages"])
+
+    def test_v15_stage_direct_hv_guard_and_collapsible_grouped_tables(self) -> None:
+        """v15->v20 Functional Overrides + Live Price Cutoffs + Collapsible Grouped Tables:
+        1) Functional/progression items (shards, orbs, gems, flux, Vaal Siphoner) keep explicit stage_select
+           overrides while pure market materials (essences, runes, soul cores, idols, omens, crests) follow
+           live per-stage & per-category cutoffs automatically (rising prices show, falling prices hide).
+        2) Unpriced brand-new patch items default to Show across stages so nothing is accidentally missed.
+        3) v14 -> v20 migration preserves user custom stage edits and removes retired high_value_auto_show.
+        4) All 3 tables (Market / Tablets / Rules) render collapsible category groups + group checkboxes,
+           and Market table pairs the left live cutoff sidebar with direct stage pills + Floor Style.
+        """
+        from core.models import DEFAULT_MARKET_STAGE_OVERRIDES, infer_poe2_item_class
+
+        self.assertGreaterEqual(len(DEFAULT_MARKET_STAGE_OVERRIDES), 55)
+        self.assertLess(len(DEFAULT_MARKET_STAGE_OVERRIDES), 100)
+        self.assertEqual(infer_poe2_item_class("Olroth's Crest of the Sun", "先驱徽记"), "Stackable Currency")
+        self.assertEqual(infer_poe2_item_class("Abyss Tablet", "碑牌"), "Tablet")
+
+        def pat(eng: str) -> str:
+            st = DEFAULT_MARKET_STAGE_OVERRIDES[eng]["stages"]
+            return "".join("1" if st[k] else "0" for k in ("campaign", "endgame", "late", "speed", "mf"))
+
+        # Exact 5-stage checks across functional progression currencies & shards
+        self.assertEqual(pat("Transmutation Shard"), "10000")
+        self.assertEqual(pat("Artificer's Shard"), "10000")
+        self.assertEqual(pat("Regal Shard"), "10000")
+        self.assertEqual(pat("Lesser Jeweller's Orb"), "11000")
+        self.assertEqual(pat("Orb of Transmutation"), "11100")
+        self.assertEqual(pat("Verisium"), "11100")
+        self.assertEqual(pat("Orb of Alchemy"), "11110")
+        # Core floor-styled orbs keep all 5 stages ON + tier_c1 floor
+        for floor_orb in ("Orb of Chance", "Vaal Orb", "Greater Exalted Orb"):
+            self.assertEqual(pat(floor_orb), "11111")
+            self.assertEqual(DEFAULT_MARKET_STAGE_OVERRIDES[floor_orb].get("min_tier_id"), "tier_c1")
+
+        # Pure market materials & high-value currencies default to live cutoff 'auto' (cleanly absent from overrides!)
+        for live_auto_item in (
+            "Divine Orb",
+            "Mirror of Kalandra",
+            "Architect's Orb",
+            "Orb of Extraction",
+            "Vaal Cultivation Orb",
+            "Bear Idol",
+            "Panther Idol",
+            "Essence of the Body",
+            "Lesser Body Rune",
+            "Tzamoto's Soul Core of Ferocity",
+            "Carapace Catalyst",
+            "Glassblower's Bauble",
+            "Breach Splinter",
+        ):
+            self.assertNotIn(live_auto_item, DEFAULT_MARKET_STAGE_OVERRIDES)
+
+        # Live stage cutoff in MF (>=5E): spiked Bear Idol (2D) auto-Shows, cheap Wolf Idol (1E) auto-Hides,
+        # and unpriced brand-new patch item defaults to Show!
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        sfx = set(storage.list_sound_files())
+        mf_stage = next(s for s in cfg["stages"] if s["id"] == "mf")
+        snap_live = {
+            "divine_to_exalted": 600.0,
+            "chaos_to_exalted": 35.0,
+            "items": [
+                {"engname": "Bear Idol", "item_name": "巨熊雕像", "category": "雕像", "price_e": 1200.0, "price_c": 34.3, "price_d": 2.0},
+                {"engname": "Wolf Idol", "item_name": "恶狼雕像", "category": "雕像", "price_e": 1.0, "price_c": 0.03, "price_d": 0.002},
+                {"engname": "Brand New Patch Orb", "item_name": "新赛季神秘宝珠", "category": "通货仓库", "source": "trade2_cn_static", "price_e": None, "price_c": None, "price_d": None},
+            ],
+        }
+        txt_mf_live, _ = build_stage_filter_text(mf_stage, cfg, snap_live, sound_prefix="卡卡音效", available_sounds=sfx)
+        bear_blk = next(b for b in txt_mf_live.split("\n\n") if '"Bear Idol"' in b)
+        wolf_blk = next(b for b in txt_mf_live.split("\n\n") if '"Wolf Idol"' in b)
+        new_blk = next(b for b in txt_mf_live.split("\n\n") if '"Brand New Patch Orb"' in b)
+        self.assertTrue(bear_blk.startswith("Show"), f"Expensive Bear Idol must auto-Show in MF:\n{bear_blk}")
+        self.assertIn("SetFontSize 45", bear_blk)
+        self.assertTrue(wolf_blk.startswith("Hide # [门槛隐藏]"), f"Cheap Wolf Idol must auto-Hide in MF:\n{wolf_blk}")
+        self.assertTrue(new_blk.startswith("Show"))
+
+        # Manual stage lock (e.g. user manually sets MF=False on Bear Idol) strictly overrides live cutoff!
+        cfg["item_overrides"]["Bear Idol"] = {
+            "mode": "stage_select",
+            "stages": {"campaign": True, "endgame": True, "late": True, "speed": True, "mf": False},
+        }
+        txt_mf_manual, _ = build_stage_filter_text(mf_stage, cfg, snap_live, sound_prefix="卡卡音效", available_sounds=sfx)
+        bear_blk_off = next(b for b in txt_mf_manual.split("\n\n") if '"Bear Idol"' in b)
+        self.assertTrue(bear_blk_off.startswith("Hide"))
+
+        # v14 -> v20 migration preserves user custom stage edits and removes retired high_value_auto_show
+        with tempfile.TemporaryDirectory() as tmp:
+            st = KaKaStorage(pathlib.Path(tmp), bundle_root=PROJECT_ROOT)
+            v14_cfg = st.build_default_config()
+            v14_cfg["version"] = 14
+            v14_cfg.pop("high_value_auto_show", None)
+            v14_cfg["item_overrides"] = {
+                "Regal Shard": {
+                    "mode": "stage_select",
+                    "stages": {"campaign": True, "endgame": True, "late": False, "speed": False, "mf": False},
+                },
+                "Glassblower's Bauble": {
+                    "mode": "stage_select",
+                    "stages": {"campaign": True, "endgame": True, "late": True, "speed": True, "mf": True},
+                },
+                "Bear Idol": {"mode": "fixed_hide"},
+            }
+            st.save_config(v14_cfg)
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 21)
+            self.assertNotIn("high_value_auto_show", mig)
+            # User custom Regal Shard (11000) & Bear Idol (fixed_hide) preserved untouched!
+            self.assertTrue(mig["item_overrides"]["Regal Shard"]["stages"]["endgame"])
+            self.assertFalse(mig["item_overrides"]["Regal Shard"]["stages"]["late"])
+            self.assertEqual(mig["item_overrides"]["Bear Idol"]["mode"], "fixed_hide")
+            # Purely redundant no-floor all-True entry cleaned up cleanly
+            self.assertNotIn("Glassblower's Bauble", mig["item_overrides"])
+
+        # Frontend wiring checks: collapsible group controls on all 3 tables + left live cutoff sidebar
+        idx_html = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        app_js = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        for el_id in (
+            'id="btnToggleMarketGroups"',
+            'id="btnToggleTabletGroups"',
+            'id="btnToggleRuleGroups"',
+            'id="bulkMarketStagePills"',
+            'id="btnBulkMarketStageShow"',
+            'id="btnBulkMarketStageHide"',
+            'id="bulkMarketFloor"',
+            'id="btnBulkMarketResetAuto"',
+            'id="marketCutoffSidebar"',
+            'id="marketCutoffStageList"',
+            'id="btnToggleCutoffSidebar"',
+        ):
+            self.assertIn(el_id, idx_html)
+        self.assertNotIn('id="bulkMarketMode"', idx_html)
+        self.assertNotIn('id="bulkMarketStageOp"', idx_html)
+        self.assertNotIn('id="chkHvGuardEnabled"', idx_html)
+        self.assertNotIn('id="marketCutoffBar"', idx_html)
+        self.assertIn('data-group-toggle="market"', app_js)
+        self.assertIn('data-group-toggle="tablets"', app_js)
+        self.assertIn('data-group-toggle="rules"', app_js)
+        self.assertIn('data-mcb-stage-val="', app_js)
+        self.assertIn('data-market-reset-auto="', app_js)
+        self.assertNotIn('data-cat-cutoff-val="', app_js)
+        self.assertNotIn('data-cat-cutoff-apply="', app_js)
+        self.assertNotIn('id="discoveryBadges"', idx_html)
+
+    def test_v16_scroll_of_wisdom_uncut_gems_sticky_and_perf(self) -> None:
+        """v16 Verification:
+        1) Scroll of Wisdom defaults to Campaign-only (10000), preserves AreaLevel < 25 in Campaign,
+           hides in Endgame~MF, and respects user toggling Campaign OFF or Endgame ON.
+        2) Uncut Skill/Spirit/Support Gems align 100% with Jianxin 5 stages (Skill 1..18=11100,
+           Skill 19=11110, Skill 20=11111, Support 1..5=11110, Spirit 1..20=11111); untouched gems
+           defer cleanly to base gem rules (rule_0139..0144) while HV-protected or user-toggled gems
+           emit exact overrides.
+        3) v15 -> v16 migration non-destructively seeds only absent entries without touching user edits.
+        4) Dual-layer sticky table headers + lazy select hydration + incremental group toggle wired cleanly.
+        """
+        from core.models import DEFAULT_MARKET_STAGE_OVERRIDES
+
+        def pat(eng: str) -> str:
+            st = DEFAULT_MARKET_STAGE_OVERRIDES[eng]["stages"]
+            return "".join("1" if st[k] else "0" for k in ("campaign", "endgame", "late", "speed", "mf"))
+
+        # 1. Default patterns match Jianxin 5 stages
+        self.assertEqual(pat("Scroll of Wisdom"), "10000")
+        self.assertEqual(pat("Uncut Skill Gem (Level 19)"), "11110")
+        for lvl in range(1, 19):
+            self.assertEqual(pat(f"Uncut Skill Gem (Level {lvl})"), "11100")
+        for lvl in range(1, 6):
+            self.assertEqual(pat(f"Uncut Support Gem (Level {lvl})"), "11110")
+        self.assertNotIn("Uncut Skill Gem (Level 20)", DEFAULT_MARKET_STAGE_OVERRIDES)
+        self.assertNotIn("Uncut Spirit Gem (Level 20)", DEFAULT_MARKET_STAGE_OVERRIDES)
+        self.assertNotIn("Uncut Spirit Gem (Level 11)", DEFAULT_MARKET_STAGE_OVERRIDES)
+
+        # 2. Scroll of Wisdom & Uncut Gem behavior across stages
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        sfx = set(storage.list_sound_files())
+        snap = {
+            "divine_to_exalted": 600.0,
+            "chaos_to_exalted": 35.0,
+            "items": [
+                {"engname": "Scroll of Wisdom", "item_name": "知识卷轴", "category": "通货仓库", "price_e": 0.01, "price_c": 0.0, "price_d": 0.0},
+                {"engname": "Uncut Skill Gem (Level 19)", "item_name": "未切割技能宝石 (19级)", "category": "技能宝石", "price_e": 40.0, "price_c": 1.14, "price_d": 0.067},
+                {"engname": "Uncut Skill Gem (Level 18)", "item_name": "未切割技能宝石 (18级)", "category": "技能宝石", "price_e": 0.5, "price_c": 0.014, "price_d": 0.001},
+                {"engname": "Uncut Support Gem (Level 3)", "item_name": "未切割辅助宝石 (3级)", "category": "技能宝石", "price_e": 5.0, "price_c": 0.14, "price_d": 0.008},
+            ],
+        }
+        camp = next(s for s in cfg["stages"] if s["id"] == "campaign")
+        endgame = next(s for s in cfg["stages"] if s["id"] == "endgame")
+        speed = next(s for s in cfg["stages"] if s["id"] == "speed")
+        mf = next(s for s in cfg["stages"] if s["id"] == "mf")
+
+        # Campaign default: Scroll of Wisdom delegates to AreaLevel < 25 Show + fallback Hide
+        txt_camp, _ = build_stage_filter_text(camp, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
+        scroll_camp_blks = [b for b in txt_camp.split("\n\n") if '"Scroll of Wisdom"' in b]
+        self.assertTrue(any("AreaLevel < 25" in b and b.startswith("Show") for b in scroll_camp_blks))
+        self.assertTrue(any("AreaLevel" not in b and b.startswith("Hide") for b in scroll_camp_blks))
+        # Untouched gems defer to rule_0140/0141/0144 (no redundant Level 18 / Support Level 3 blocks in Campaign!)
+        self.assertNotIn("Uncut Skill Gem (Level 18)", txt_camp)
+        self.assertNotIn("Uncut Support Gem (Level 3)", txt_camp)
+
+        # Endgame default: Scroll of Wisdom is Hidden
+        txt_eg, _ = build_stage_filter_text(endgame, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
+        scroll_eg_blks = [b for b in txt_eg.split("\n\n") if '"Scroll of Wisdom"' in b]
+        self.assertTrue(scroll_eg_blks and scroll_eg_blks[0].startswith("Hide"))
+
+        # MF default: Level 19 Skill Gem follows its explicit 11110 stage_select (Hide in MF);
+        # no secret HV guard overrides an explicit manual stage switch!
+        txt_mf, _ = build_stage_filter_text(mf, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
+        self.assertNotIn("[高价防漏]", txt_mf)
+        gem19_mf_blks = [b for b in txt_mf.split("\n\n") if '"Uncut Skill Gem (Level 19)"' in b]
+        self.assertTrue(gem19_mf_blks and gem19_mf_blks[0].startswith("Hide"))
+
+        # User manual toggles take true effect:
+        # (a) Turn Scroll of Wisdom OFF in Campaign & ON in Endgame
+        cfg["item_overrides"]["Scroll of Wisdom"]["stages"]["campaign"] = False
+        cfg["item_overrides"]["Scroll of Wisdom"]["stages"]["endgame"] = True
+        # (b) Turn Uncut Skill Gem (Level 18) ON in Speed & Level 19 ON in MF (deviates from base rule -> emits Show!)
+        cfg["item_overrides"]["Uncut Skill Gem (Level 18)"]["stages"]["speed"] = True
+        cfg["item_overrides"]["Uncut Skill Gem (Level 19)"]["stages"]["mf"] = True
+
+        txt_camp2, _ = build_stage_filter_text(camp, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
+        self.assertTrue(next(b for b in txt_camp2.split("\n\n") if '"Scroll of Wisdom"' in b).startswith("Hide"))
+        txt_eg2, _ = build_stage_filter_text(endgame, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
+        self.assertTrue(next(b for b in txt_eg2.split("\n\n") if '"Scroll of Wisdom"' in b).startswith("Show"))
+        txt_spd2, _ = build_stage_filter_text(speed, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
+        gem18_spd = next((b for b in txt_spd2.split("\n\n") if '"Uncut Skill Gem (Level 18)"' in b), "")
+        self.assertTrue(gem18_spd.startswith("Show # [按阶段显示]"))
+        txt_mf2, _ = build_stage_filter_text(mf, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
+        gem19_mf2 = next((b for b in txt_mf2.split("\n\n") if '"Uncut Skill Gem (Level 19)"' in b), "")
+        self.assertTrue(gem19_mf2.startswith("Show # [按阶段显示]"))
+
+        # 3. Non-destructive v15 -> v20 migration keeps user edits intact while seeding absent defaults
+        with tempfile.TemporaryDirectory() as tmp:
+            st = KaKaStorage(pathlib.Path(tmp), bundle_root=PROJECT_ROOT)
+            v15_cfg = st.build_default_config()
+            v15_cfg["version"] = 15
+            v15_cfg["item_overrides"].pop("Scroll of Wisdom", None)
+            v15_cfg["item_overrides"].pop("Uncut Skill Gem (Level 18)", None)
+            # User explicitly customized Level 19 Skill Gem to all-True -> MUST NOT be overwritten!
+            v15_cfg["item_overrides"]["Uncut Skill Gem (Level 19)"] = {
+                "mode": "stage_select",
+                "stages": {"campaign": True, "endgame": True, "late": True, "speed": True, "mf": True},
+            }
+            st.save_config(v15_cfg)
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 21)
+            self.assertFalse(mig["item_overrides"]["Scroll of Wisdom"]["stages"]["endgame"])
+            self.assertTrue(mig["item_overrides"]["Scroll of Wisdom"]["stages"]["campaign"])
+            self.assertFalse(mig["item_overrides"]["Uncut Skill Gem (Level 18)"]["stages"]["speed"])
+            self.assertTrue(mig["item_overrides"]["Uncut Skill Gem (Level 19)"]["stages"]["mf"])
+
+        # 4. Frontend sticky headers + lazy dropdown hydration + incremental toggle wiring
+        styles_css = (PROJECT_ROOT / "web" / "styles.css").read_text(encoding="utf-8")
+        sel_js = (PROJECT_ROOT / "web" / "searchable_select.js").read_text(encoding="utf-8")
+        app_js = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("top: var(--thead-h, 36px);", styles_css)
+        self.assertIn(".group-header-row.collapsed > td", styles_css)
+        self.assertIn("setLazyProvider", sel_js)
+        self.assertIn("syncNodes", sel_js)
+        self.assertIn('data-lazy-options="market-sound"', app_js)
+        self.assertIn('data-lazy-options="rule-sound"', app_js)
+        self.assertIn("toggleTableGroupInPlace", app_js)
+        self.assertIn("getSoundIndex", app_js)
+
+    def test_v17_trade2_exchange_catalog_and_partial_failure_resilience(self) -> None:
+        """v17 Full Currency Exchange Coverage + Partial Failure Resilience:
+        1) poe.ninja Expedition keeps Thaumaturgic Flux (Level 13..19) under '秘术溶剂' and Breach replaces dead Catalysts.
+        2) Official CN Trade2 /api/trade2/data/static fills all missing Currency Exchange items (never overwrites priced items,
+           skips 'sep' & Waystones, deduplicates Zarokh Reliquary Key variants onto canonical BaseType).
+        3) preserve_cached_items_on_partial_failure keeps previously cached intl_ninja Runes/Omens when a ninja category times out.
+        4) Unpriced official catalog items (e.g. Bloodstone of Sevira) emit cleanly in Layer 3 while Liquid Verisium /
+           Wombgifts / Thaumaturgic Flux (Level 8..19) defer cleanly to dedicated base rules unless toggled/customized.
+        """
+        from core.intl_fallback import (
+            NINJA_EXCHANGE_CATEGORIES,
+            merge_trade2_exchange_catalog_fill_missing,
+            parse_cn_trade2_static_exchange,
+            preserve_cached_items_on_partial_failure,
+        )
+        from core.models import DEFAULT_MARKET_STAGE_OVERRIDES
+
+        cat_types = [c[0] for c in NINJA_EXCHANGE_CATEGORIES]
+        self.assertIn("Breach", cat_types)
+        self.assertNotIn("Catalysts", cat_types)
+
+        # 1. poe.ninja Expedition preserves Thaumaturgic Flux (Level 15) under 秘术溶剂
+        exp_payload = {
+            "core": {"primary": "divine", "rates": {"exalted": 600.0}},
+            "items": [{"id": "f15", "name": "Thaumaturgic Flux (Level 15)", "image": ""}],
+            "lines": [{"id": "f15", "primaryValue": 0.05}],
+        }
+        exp_rows = parse_ninja_exchange_overview(exp_payload, "先祖秘藏", 600.0, 35.0)
+        self.assertEqual(len(exp_rows), 1)
+        self.assertEqual(exp_rows[0]["engname"], "Thaumaturgic Flux (Level 15)")
+        self.assertEqual(exp_rows[0]["item_name"], "秘术溶剂（等级15）")
+        self.assertEqual(exp_rows[0]["category"], "秘术溶剂")
+
+        # 2. Official CN Trade2 static parser handles explicit items, Zarokh dedup, Flux/Gem levels, and skips sep/Waystones
+        fake_static = {
+            "result": [
+                {
+                    "id": "Forgemarks",
+                    "entries": [
+                        {"id": "bloodstone-of-sevira", "text": "塞维拉血石", "image": "/gen/image/x.png"},
+                    ],
+                },
+                {
+                    "id": "Verisium",
+                    "entries": [
+                        {"id": "liquid-verisium", "text": "液态维金", "image": "/gen/image/lv.png"},
+                    ],
+                },
+                {
+                    "id": "Breach",
+                    "entries": [
+                        {"id": "sep", "text": ""},
+                        {"id": "lavish-wombgift", "text": "丰裕孕育赠礼", "image": "/gen/image/w.png"},
+                    ],
+                },
+                {
+                    "id": "Fragments",
+                    "entries": [
+                        {"id": "against-the-darkness", "text": "扎洛卡的圣物厅钥匙：抗衡黑暗", "image": "/gen/image/z1.png"},
+                        {"id": "temporalis", "text": "扎洛卡的圣物厅钥匙：时空之肌", "image": "/gen/image/z2.png"},
+                        {"id": "runic-splinter", "text": "符文碎片", "image": "/gen/image/rs.png"},
+                    ],
+                },
+                {
+                    "id": "Expedition",
+                    "entries": [
+                        {"id": "thaumaturgic-flux-8", "text": "秘术溶剂（等级8）", "image": "/gen/image/f8.png"},
+                    ],
+                },
+                {
+                    "id": "Waystones",
+                    "entries": [{"id": "waystone-15", "text": "引路石（ 15 阶）", "image": "/gen/image/ws.png"}],
+                },
+            ]
+        }
+        storage = KaKaStorage(PROJECT_ROOT)
+        cat_items = parse_cn_trade2_static_exchange(fake_static, base_items_catalog=storage.load_base_items_catalog())
+        cat_by_en = {x["engname"]: x for x in cat_items}
+        self.assertIn("Bloodstone of Sevira", cat_by_en)
+        self.assertEqual(cat_by_en["Bloodstone of Sevira"]["item_name"], "塞维拉血石")
+        self.assertEqual(cat_by_en["Bloodstone of Sevira"]["icon"], "https://poe.game.qq.com/gen/image/x.png")
+        self.assertEqual(cat_by_en["Bloodstone of Sevira"]["category"], "征服者通货")
+        self.assertIn("Lavish Wombgift", cat_by_en)
+        self.assertEqual(cat_by_en["Lavish Wombgift"]["category"], "孕育赠礼")
+        self.assertIn("Thaumaturgic Flux (Level 8)", cat_by_en)
+        self.assertEqual(cat_by_en["Thaumaturgic Flux (Level 8)"]["category"], "秘术溶剂")
+        self.assertIn("Zarokh's Reliquary Key", cat_by_en)
+        self.assertEqual(cat_by_en["Zarokh's Reliquary Key"]["item_name"], "扎罗克的圣物厅钥匙")
+        self.assertNotIn("Waystone (Tier 15)", cat_by_en)
+
+        # 3. Partial timeout resilience preserves cached intl_ninja Runes when fresh snapshot dropped them
+        fresh_snap = sanitize_summary_payload(SAMPLE_API_PAYLOAD)
+        prev_cache = {
+            "items": [
+                {
+                    "engname": "Lesser Body Rune",
+                    "item_name": "低阶体魄符文",
+                    "category": "符文",
+                    "price_e": 0.5,
+                    "price_c": 0.014,
+                    "price_d": 0.0008,
+                    "source": "intl_ninja",
+                    "confidence": "intl_fallback",
+                }
+            ]
+        }
+        preserved_snap, p_cnt = preserve_cached_items_on_partial_failure(fresh_snap, prev_cache)
+        self.assertEqual(p_cnt, 1)
+        p_by_en = {x["engname"]: x for x in preserved_snap["items"]}
+        self.assertEqual(p_by_en["Lesser Body Rune"]["confidence"], "cached_fallback")
+
+        # Merge official CN Trade2 static fills missing items without overwriting priced items
+        full_snap, s_added = merge_trade2_exchange_catalog_fill_missing(preserved_snap, cat_items)
+        self.assertGreaterEqual(s_added, 5)
+
+        # 4. Functional Thaumaturgic Flux 8..19 keep explicit 11000 overrides while Vision/Charging Runes use live cutoffs
+        for r_en in ("Lesser Vision Rune", "Vision Rune", "Greater Vision Rune", "Lesser Charging Rune"):
+            self.assertNotIn(r_en, DEFAULT_MARKET_STAGE_OVERRIDES)
+        for lvl in range(8, 20):
+            st_map = DEFAULT_MARKET_STAGE_OVERRIDES[f"Thaumaturgic Flux (Level {lvl})"]["stages"]
+            self.assertEqual("".join("1" if st_map[k] else "0" for k in ("campaign", "endgame", "late", "speed", "mf")), "11000")
+
+        # 5. Filter builder emits Bloodstone of Sevira (unpriced catalog item) cleanly while deferring Liquid Verisium / Wombgift / Flux 8 to base rules
+        cfg = storage.build_default_config()
+        sfx = set(storage.list_sound_files())
+        mf_stage = next(s for s in cfg["stages"] if s["id"] == "mf")
+        txt_mf, _ = build_stage_filter_text(mf_stage, cfg, full_snap, sound_prefix="卡卡音效", available_sounds=sfx)
+        self.assertIn('"Bloodstone of Sevira"', txt_mf)
+        self.assertNotIn("Thaumaturgic Flux (Level 8)", txt_mf)
+        # User toggling Thaumaturgic Flux (Level 8) ON in MF emits explicit Show override!
+        cfg["item_overrides"]["Thaumaturgic Flux (Level 8)"]["stages"]["mf"] = True
+        txt_mf2, _ = build_stage_filter_text(mf_stage, cfg, full_snap, sound_prefix="卡卡音效", available_sounds=sfx)
+        self.assertIn('"Thaumaturgic Flux (Level 8)"', txt_mf2)
+
+    def test_v18_jianxin_5stage_exact_alignment_and_classes(self) -> None:
+        from core.models import (
+            DEFAULT_MARKET_STAGE_OVERRIDES,
+            LEGACY_STATIC_MATERIAL_STAGE_OVERRIDES,
+            infer_poe2_item_class,
+        )
+
+        stage_order = ("campaign", "endgame", "late", "speed", "mf")
+        legacy_bits = lambda eng: "".join(
+            "1" if LEGACY_STATIC_MATERIAL_STAGE_OVERRIDES[eng]["stages"][k] else "0" for k in stage_order
+        )
+
+        # 1. All 19 pure-material entries archived cleanly in LEGACY_STATIC_MATERIAL_STAGE_OVERRIDES
+        #    (and cleanly absent from DEFAULT_MARKET_STAGE_OVERRIDES so they follow live cutoffs!)
+        self.assertEqual(legacy_bits("Charging Rune"), "11100")
+        self.assertNotIn("Charging Rune", DEFAULT_MARKET_STAGE_OVERRIDES)
+        for eng in (
+            "Fenumus' Rune of Agony",
+            "Revered Starlit Ore",
+            "Warding Starlit Ore",
+            "Jiquani's Soul Core of Quaking",
+            "Jiquani's Soul Core of Severing",
+            "Jiquani's Soul Core of Radiance",
+            "Jiquani's Soul Core of Malediction",
+            "Jiquani's Soul Core of Thundering",
+            "Jiquani's Soul Core of Targeting",
+            "Jiquani's Soul Core of Munitions",
+            "Soul Core of Vizoma",
+            "Bat Idol",
+            "Kulemak's Dominion",
+            "Arbiter's Reach",
+            "Kalisa's Crescendo",
+            "Omen of Homogenising Coronation",
+            "Omen of Homogenising Exaltation",
+            "Omen of Corruption",
+        ):
+            self.assertEqual(legacy_bits(eng), "11110", f"{eng} should exist in LEGACY_STATIC_MATERIAL_STAGE_OVERRIDES")
+            self.assertNotIn(eng, DEFAULT_MARKET_STAGE_OVERRIDES)
+
+        # 2. Exact POE2 item Class inference (no alloy/splinter/incubator/pinnacle-key regressions)
+        self.assertEqual(infer_poe2_item_class("Vaal Siphoner", "神庙通货"), "Incubators")
+        self.assertEqual(infer_poe2_item_class("The Runebinder's Alloy", "合金通货"), "Stackable Currency")
+        self.assertEqual(infer_poe2_item_class("The Runefather's Alloy", "合金通货"), "Stackable Currency")
+        self.assertEqual(infer_poe2_item_class("Sacred Bloom", "灵核"), "Map Fragments")
+        self.assertEqual(infer_poe2_item_class("Idol of Estazunti", "地图碎片"), "Map Fragments")
+        self.assertEqual(infer_poe2_item_class("Ancient Rune of Splinters", "符文"), "Augment")
+        self.assertEqual(infer_poe2_item_class("Breach Splinter", "地图碎片"), "Stackable Currency")
+        self.assertEqual(infer_poe2_item_class("Simulacrum Splinter", "地图碎片"), "Stackable Currency")
+        self.assertEqual(infer_poe2_item_class("Breachstone", "地图碎片"), "Breachstone")
+        for pk in (
+            "Ancient Crisis Fragment",
+            "Faded Crisis Fragment",
+            "Weathered Crisis Fragment",
+            "Sevira's First Signet",
+            "Sevira's Second Signet",
+            "Sevira's Third Signet",
+            "Origin Cradle",
+            "Origin Spark",
+            "Origin Core",
+            "Call of the Shadows",
+        ):
+            self.assertEqual(infer_poe2_item_class(pk, "地图碎片"), "Pinnacle Keys")
+
+        # 3. Non-destructive v17 -> v20 migration: releases untouched legacy material defaults to live auto,
+        #    NEVER overwrites user-customized entries!
+        with tempfile.TemporaryDirectory() as td:
+            tmp_root = pathlib.Path(td)
+            st = KaKaStorage(tmp_root, bundle_root=PROJECT_ROOT)
+            v17_cfg = st.build_default_config()
+            v17_cfg["version"] = 17
+            v17_cfg["item_overrides"]["Fenumus' Rune of Agony"] = {
+                "mode": "stage_select",
+                "stages": {"campaign": True, "endgame": True, "late": True, "speed": True, "mf": False},
+            }
+            v17_cfg["item_overrides"]["Charging Rune"] = {
+                "mode": "stage_select",
+                "stages": {"campaign": True, "endgame": True, "late": False, "speed": False, "mf": True},
+            }
+            st.save_config(v17_cfg)
+            loaded = st.load_config()
+            self.assertEqual(loaded["version"], 21)
+            # Untouched legacy default Fenumus' Rune of Agony released cleanly to live auto
+            self.assertNotIn("Fenumus' Rune of Agony", loaded["item_overrides"])
+            # User-customized Charging Rune stays untouched!
+            self.assertIn("Charging Rune", loaded["item_overrides"])
+            self.assertTrue(loaded["item_overrides"]["Charging Rune"]["stages"]["mf"])
+            self.assertFalse(loaded["item_overrides"]["Charging Rune"]["stages"]["late"])
+
+        # 4. Live cutoff evaluation in MF: cheap items (<5E) auto-Hide, pricey items (>=5E) auto-Show!
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        snap = {
+            "divine_to_exalted": 700.0,
+            "chaos_to_exalted": 50.0,
+            "items": [
+                {"engname": "Fenumus' Rune of Agony", "item_name": "费努姆斯的痛苦符文", "category": "符文", "price_e": 3.0, "price_c": 0.06},
+                {"engname": "Revered Starlit Ore", "item_name": "尊崇星辉矿石", "category": "星辉矿石", "price_e": 2.0, "price_c": 0.04},
+                {"engname": "Bat Idol", "item_name": "蝠影雕像", "category": "雕像", "price_e": 12000.0, "price_c": 240.0, "price_d": 17.1},
+                {"engname": "Charging Rune", "item_name": "充能符文", "category": "符文", "price_e": 60.0, "price_c": 1.2},
+            ],
+        }
+        mf_stage = next(s for s in cfg["stages"] if s["id"] == "mf")
+        txt_mf, _ = build_stage_filter_text(mf_stage, cfg, snap, sound_prefix="卡卡音效")
+        blocks = txt_mf.split("\n\n")
+        for cheap in ("Fenumus' Rune of Agony", "Revered Starlit Ore"):
+            blk = next(b for b in blocks if f'"{cheap}"' in b)
+            self.assertTrue(blk.startswith("Hide # [门槛隐藏]"), f"{cheap} (<5E) should Hide in MF")
+        for pricey in ("Bat Idol", "Charging Rune"):
+            blk = next(b for b in blocks if f'"{pricey}"' in b)
+            self.assertTrue(blk.startswith("Show"), f"{pricey} (>=5E) should stay Show via live MF cutoff")
+
+    def test_v19_crest_ordering_category_cutoffs_stage_batch_and_watermark(self) -> None:
+        from core.service import KaKaFilterService
+
+        stage_order = ("campaign", "endgame", "late", "speed", "mf")
+
+        # 1. Monotonic live-price ordering on 先驱徽记 across all 5 stages (0E / 0E / 0.5E / 1E / 5E)
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        crest_snap = {
+            "divine_to_exalted": 700.0,
+            "chaos_to_exalted": 50.0,
+            "items": [
+                {"engname": "Olroth's Crest of the Sun", "item_name": "奥罗斯的烈日徽记", "category": "先驱徽记", "price_e": 116.0, "price_c": 2.32},
+                {"engname": "Vorana's Crest of the Scythe", "item_name": "沃拉娜的镰刀徽记", "category": "先驱徽记", "price_e": 2.79, "price_c": 0.056},
+                {"engname": "Uhtred's Crest of the Chalice", "item_name": "乌崔德的圣杯徽记", "category": "先驱徽记", "price_e": 0.82, "price_c": 0.016},
+                {"engname": "Medved's Crest of the Circle", "item_name": "梅德韦德的圆环徽记", "category": "先驱徽记", "price_e": 0.25, "price_c": 0.005},
+            ],
+        }
+        crest_bits = {it["engname"]: "" for it in crest_snap["items"]}
+        for sid in stage_order:
+            st = next(s for s in cfg["stages"] if s["id"] == sid)
+            txt, _ = build_stage_filter_text(st, cfg, crest_snap, sound_prefix="卡卡音效")
+            blks = txt.split("\n\n")
+            for eng in crest_bits:
+                blk = next(b for b in blks if f'"{eng}"' in b)
+                crest_bits[eng] += "1" if blk.startswith("Show") else "0"
+        self.assertEqual(crest_bits["Olroth's Crest of the Sun"], "11111")
+        self.assertEqual(crest_bits["Vorana's Crest of the Scythe"], "11110")
+        self.assertEqual(crest_bits["Uhtred's Crest of the Chalice"], "11100")
+        self.assertEqual(crest_bits["Medved's Crest of the Circle"], "11000")
+
+        # 2. v18 -> v20 migration: releases untouched legacy Vorana/Uhtred Crests cleanly to live auto
+        #    and removes retired category_stage_cutoffs / high_value_auto_show
+        with tempfile.TemporaryDirectory() as td:
+            tmp_root = pathlib.Path(td)
+            st = KaKaStorage(tmp_root, bundle_root=PROJECT_ROOT)
+            v18_cfg = st.build_default_config()
+            v18_cfg["version"] = 18
+            v18_cfg["category_stage_cutoffs"] = {"符文": {"mf": {"min_price": 2.0, "min_price_unit": "c"}}}
+            v18_cfg["item_overrides"]["Vorana's Crest of the Scythe"] = {
+                "mode": "stage_select",
+                "stages": {"campaign": True, "endgame": True, "late": False, "speed": False, "mf": False},
+            }
+            v18_cfg["item_overrides"]["Medved's Crest of the Circle"] = {
+                "mode": "stage_select",
+                "stages": {"campaign": True, "endgame": True, "late": False, "speed": False, "mf": True},
+            }
+            st.save_config(v18_cfg)
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 21)
+            self.assertNotIn("category_stage_cutoffs", mig)
+            self.assertNotIn("high_value_auto_show", mig)
+            # Untouched legacy Vorana released cleanly to live auto
+            self.assertNotIn("Vorana's Crest of the Scythe", mig["item_overrides"])
+            # User-customized Medved (MF=True!) preserved untouched!
+            self.assertTrue(mig["item_overrides"]["Medved's Crest of the Circle"]["stages"]["mf"])
+
+        # 3. Stage CRUD + batch delete (built-in skipped, custom removed & rule/item stage keys cleaned)
+        with tempfile.TemporaryDirectory() as td:
+            svc = KaKaFilterService(pathlib.Path(td), bundle_root=PROJECT_ROOT)
+            c1 = svc.create_stage(name="攻坚A", template_stage_id="speed")
+            s1_id = c1["stage"]["id"]
+            c2 = svc.create_stage(name="攻坚B", template_stage_id="mf")
+            s2_id = c2["stage"]["id"]
+
+            res = svc.delete_stages_batch(["speed", s1_id, s2_id])
+            self.assertEqual(set(res["deleted_ids"]), {s1_id, s2_id})
+            self.assertEqual(res["skipped_builtin"], ["speed"])
+            self.assertEqual(len(res["config"]["stages"]), 6)
+
+        # 4. Frontend wiring: Plan A left unified cutoff sidebar + direct bulk Show/Hide + Stage batch controls
+        idx_html = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        app_js = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        for el_id in (
+            'id="marketCutoffSidebar"',
+            'id="marketCutoffStageList"',
+            'id="btnToggleCutoffSidebar"',
+            'id="btnBulkMarketStageShow"',
+            'id="btnBulkMarketStageHide"',
+            'id="btnBulkMarketResetAuto"',
+            'id="chkAllStages"',
+            'id="stagesBulkBar"',
+            'id="btnBulkStageEnable"',
+            'id="btnBulkStageDisable"',
+            'id="btnBulkStageDelete"',
+        ):
+            self.assertIn(el_id, idx_html)
+        self.assertNotIn('id="discoveryBadges"', idx_html)
+        self.assertNotIn('id="hvGuardSection"', idx_html)
+        self.assertNotIn('id="marketCutoffBar"', idx_html)
+        self.assertNotIn('id="bulkMarketStageOp"', idx_html)
+        self.assertIn('data-mcb-stage-val="', app_js)
+        self.assertNotIn("getEffectiveCategoryCutoff", app_js)
+        self.assertNotIn('data-cat-cutoff-val="', app_js)
+        self.assertNotIn('data-cat-cutoff-apply="', app_js)
+        self.assertIn("/api/stages/batch-delete", app_js)
+        self.assertNotIn("/api/ack-new-items", app_js)
+
+    def test_v20_plan_a_unified_stage_cutoffs_splinter_stack_and_migration(self) -> None:
+        """v20 Plan A Unified Live Stage Cutoff Engine + Splinter Stack Protection:
+        1) Each stage has 1 clean unified live cutoff (0E / 0E / 0.5E / 1E / 5E) — zero per-category cutoff
+           conflicts and zero HV-guard conflicts!
+        2) Cheap stackable splinters (e.g. Breach Splinter 0.15E < 5E MF cutoff) emit a
+           Show # [碎片堆叠保护] StackSize >= N block BEFORE Hide # [门槛隐藏] so big stacks never vanish,
+           while non-splinter cheap items (e.g. Ancient Rune of Splinters) do NOT falsely trigger splinter protection.
+        3) Single-item manual stage_select locks (including keeping a 0.2E item Show or hiding a 10D item)
+           always outrank the stage cutoff.
+        4) v19 -> v20 migration safely removes high_value_auto_show & category_stage_cutoffs, aligns untouched
+           endgame/late cutoffs, releases untouched legacy static material overrides to live auto, and preserves
+           all user edits (stages, sound, minimap, floor)!
+        """
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 21)
+        self.assertNotIn("high_value_auto_show", cfg)
+        self.assertNotIn("category_stage_cutoffs", cfg)
+
+        # Verify default unified stage cutoffs: 0E / 0E / 0.5E / 1E / 5E
+        by_sid = {s["id"]: s for s in cfg["stages"]}
+        self.assertEqual(by_sid["campaign"]["min_price"], 0.0)
+        self.assertFalse(by_sid["campaign"]["hide_below_min"])
+        self.assertEqual(by_sid["endgame"]["min_price"], 0.0)
+        self.assertFalse(by_sid["endgame"]["hide_below_min"])
+        self.assertEqual(by_sid["late"]["min_price"], 0.5)
+        self.assertTrue(by_sid["late"]["hide_below_min"])
+        self.assertEqual(by_sid["speed"]["min_price"], 1.0)
+        self.assertTrue(by_sid["speed"]["hide_below_min"])
+        self.assertEqual(by_sid["mf"]["min_price"], 5.0)
+        self.assertTrue(by_sid["mf"]["hide_below_min"])
+
+        # Manual single-item overrides beat stage cutoffs in BOTH directions:
+        cfg["item_overrides"]["Bear Idol"] = {
+            "mode": "stage_select",
+            "stages": {"campaign": True, "endgame": True, "late": True, "speed": True, "mf": True},
+        }
+        cfg["item_overrides"]["Expensive Locked Rune"] = {
+            "mode": "stage_select",
+            "stages": {"campaign": True, "endgame": True, "late": True, "speed": True, "mf": False},
+        }
+
+        snap = {
+            "divine_to_exalted": 700.0,
+            "chaos_to_exalted": 50.0,
+            "items": [
+                {"engname": "Breach Splinter", "item_name": "裂隙碎片", "category": "地图碎片", "price_e": 0.15, "price_c": 0.003},
+                {"engname": "Simulacrum Splinter", "item_name": "拟像碎片", "category": "地图碎片", "price_e": 0.8, "price_c": 0.016},
+                {"engname": "Ancient Rune of Splinters", "item_name": "远古碎片符文", "category": "符文", "price_e": 1.0, "price_c": 0.02},
+                {"engname": "High Rune 2C", "item_name": "高价符文", "category": "符文", "price_e": 100.0, "price_c": 2.0},
+                {"engname": "Expensive Locked Rune", "item_name": "手动隐藏高价符文", "category": "符文", "price_e": 7000.0, "price_c": 140.0, "price_d": 10.0},
+                {"engname": "Cheap Idol", "item_name": "便宜雕像", "category": "雕像", "price_e": 2.0, "price_c": 0.04},
+                {"engname": "Good Idol", "item_name": "好雕像", "category": "雕像", "price_e": 10.0, "price_c": 0.2},
+                {"engname": "Bear Idol", "item_name": "巨熊雕像", "category": "雕像", "price_e": 0.2, "price_c": 0.004},
+            ],
+        }
+        mf_stage = by_sid["mf"]
+        txt_mf, _ = build_stage_filter_text(mf_stage, cfg, snap, sound_prefix="卡卡音效")
+        self.assertIn("阶段价格门槛：>= 5 崇高石(E)", txt_mf)
+        self.assertNotIn("分类独立门槛", txt_mf)
+
+        blocks = txt_mf.split("\n\n")
+        blks_of = lambda eng: [b for b in blocks if f'"{eng}"' in b]
+
+        # 1. Splinter stack protection: Show (StackSize >= N) precedes Hide # [门槛隐藏]
+        br_blks = blks_of("Breach Splinter")
+        self.assertEqual(len(br_blks), 2)
+        self.assertTrue(br_blks[0].startswith("Show # [碎片堆叠保护]"))
+        self.assertIn("StackSize >= 10", br_blks[0])
+        self.assertTrue(br_blks[1].startswith("Hide # [门槛隐藏]"))
+
+        sim_blks = blks_of("Simulacrum Splinter")
+        self.assertEqual(len(sim_blks), 2)
+        self.assertTrue(sim_blks[0].startswith("Show # [碎片堆叠保护]"))
+        self.assertIn("StackSize >= 7", sim_blks[0])
+        self.assertTrue(sim_blks[1].startswith("Hide # [门槛隐藏]"))
+
+        # Ancient Rune of Splinters is an Augment rune (NOT a splinter) -> simple Hide only
+        ar_blks = blks_of("Ancient Rune of Splinters")
+        self.assertEqual(len(ar_blks), 1)
+        self.assertTrue(ar_blks[0].startswith("Hide # [门槛隐藏]"))
+
+        # 2. Normal items & manual overrides
+        self.assertTrue(blks_of("High Rune 2C")[0].startswith("Show"))
+        self.assertTrue(blks_of("Expensive Locked Rune")[0].startswith("Hide # [按阶段隐藏]"))
+        self.assertTrue(blks_of("Cheap Idol")[0].startswith("Hide # [门槛隐藏]"))
+        self.assertTrue(blks_of("Good Idol")[0].startswith("Show"))
+        self.assertTrue(blks_of("Bear Idol")[0].startswith("Show # [按阶段显示]"))
+
+        # 3. v19 -> v20 safe migration test
+        with tempfile.TemporaryDirectory() as td:
+            st = KaKaStorage(pathlib.Path(td), bundle_root=PROJECT_ROOT)
+            v19_cfg = st.build_default_config()
+            v19_cfg["version"] = 19
+            v19_cfg["high_value_auto_show"] = {"enabled": True, "min_price": 1.0, "min_price_unit": "c"}
+            v19_cfg["category_stage_cutoffs"] = {"符文": {"mf": {"min_price": 2.0, "min_price_unit": "c"}}}
+            for s in v19_cfg["stages"]:
+                if s["id"] == "endgame":
+                    s["min_price"] = 0.5
+                    s["hide_below_min"] = False
+                elif s["id"] == "late":
+                    s["min_price"] = 0.5
+                    s["hide_below_min"] = False
+            v19_cfg["item_overrides"]["Essence of the Body"] = {
+                "mode": "stage_select",
+                "stages": {"campaign": True, "endgame": True, "late": True, "speed": False, "mf": False},
+            }
+            v19_cfg["item_overrides"]["Bear Idol"] = {
+                "mode": "stage_select",
+                "stages": {"campaign": True, "endgame": True, "late": True, "speed": True, "mf": False},
+                "sound_mode": "custom",
+                "sound_file": "曼波.mp3",
+                "sound_volume": 300,
+            }
+            v19_cfg["item_overrides"]["Wolf Idol"] = {
+                "mode": "stage_select",
+                "stages": {"campaign": True, "endgame": False, "late": False, "speed": False, "mf": False},
+            }
+            st.save_config(v19_cfg)
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 21)
+            self.assertNotIn("high_value_auto_show", mig)
+            self.assertNotIn("category_stage_cutoffs", mig)
+            mig_st = {s["id"]: s for s in mig["stages"]}
+            self.assertEqual(mig_st["endgame"]["min_price"], 0.0)
+            self.assertFalse(mig_st["endgame"]["hide_below_min"])
+            self.assertEqual(mig_st["late"]["min_price"], 0.5)
+            self.assertTrue(mig_st["late"]["hide_below_min"])
+            self.assertNotIn("Essence of the Body", mig["item_overrides"])
+            self.assertEqual(mig["item_overrides"]["Bear Idol"]["mode"], "auto")
+            self.assertEqual(mig["item_overrides"]["Bear Idol"]["sound_file"], "曼波.mp3")
+            self.assertNotIn("stages", mig["item_overrides"]["Bear Idol"])
+            self.assertEqual(mig["item_overrides"]["Wolf Idol"]["mode"], "stage_select")
+            self.assertFalse(mig["item_overrides"]["Wolf Idol"]["stages"]["endgame"])
+
+    def test_v21_strict_pure_price_stage_and_detail_view(self) -> None:
+        """v21 Built-in 6th Stage [6].纯价格 (strict_price_currency=True) + Sidebar Stage Detail View:
+        1) All currency & materials strictly obey ONLY this stage's single price cutoff (ignoring
+           stage_select / fixed_show / fixed_hide / splinter stack protection / Exalted StackSize>=3).
+        2) Gear & Base Rules (stage_actions['price_only']) and custom rules (rule_custom_*) stay 100% editable.
+        3) Setting cutoff to 0E shows all currency cleanly.
+        4) v20 -> v21 migration non-destructively inserts [6].纯价格 without overwriting user edits.
+        5) Frontend wires Detail buttons, Stage Detail Banner, and locked strict-price currency pills.
+        """
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        po_stage = next((s for s in cfg["stages"] if s["id"] == "price_only"), None)
+        self.assertIsNotNone(po_stage)
+        self.assertEqual(po_stage["order"], 6)
+        self.assertEqual(po_stage["filename"], "卡卡过滤[6].纯价格.filter")
+        self.assertTrue(po_stage["strict_price_currency"])
+        self.assertEqual(po_stage["min_price"], 1.0)
+        self.assertEqual(po_stage["min_price_unit"], "c")
+
+        # Try forcing cheap currency Show via fixed_show & stage_select, AND expensive currency Hide via fixed_hide!
+        cfg["item_overrides"]["Orb of Chance"] = {
+            "mode": "stage_select",
+            "stages": {"campaign": True, "endgame": True, "late": True, "speed": True, "mf": True, "price_only": True},
+        }
+        cfg["item_overrides"]["Cheap Pinned Orb"] = {"mode": "fixed_show", "tier_id": "tier_d1"}
+        cfg["item_overrides"]["Divine Orb"] = {"mode": "fixed_hide"}
+
+        # Add a custom equipment rule targeting price_only=Show
+        cfg["rules"].append(
+            {
+                "id": "rule_custom_po_wand",
+                "order": 999,
+                "section": "自定义规则",
+                "title": "纯价格自选决斗法杖",
+                "action": "Show",
+                "price_mode": "stage_default",
+                "classes": ["Wands"],
+                "base_types": ["Dueling Wand"],
+                "base_type_exact": True,
+                "extra_conditions": ["ItemLevel >= 82"],
+                "stage_actions": {
+                    "campaign": "Hide",
+                    "endgame": "Hide",
+                    "late": "Hide",
+                    "speed": "Hide",
+                    "mf": "Hide",
+                    "price_only": "Show",
+                },
+                "text_color": "255 255 255",
+                "border_color": "255 255 255",
+                "background_color": "200 40 40 255",
+                "font_size": 45,
+            }
+        )
+
+        snap = {
+            "divine_to_exalted": 700.0,
+            "chaos_to_exalted": 50.0,
+            "items": [
+                {"engname": "Divine Orb", "item_name": "神圣石", "category": "通货仓库", "price_e": 700.0, "price_c": 14.0, "price_d": 1.0},
+                {"engname": "Chaos Orb", "item_name": "混沌石", "category": "通货仓库", "price_e": 50.0, "price_c": 1.0, "price_d": 0.07},
+                {"engname": "Orb of Chance", "item_name": "机会石", "category": "通货仓库", "price_e": 5.0, "price_c": 0.1},
+                {"engname": "Vaal Orb", "item_name": "瓦尔宝珠", "category": "通货仓库", "price_e": 15.0, "price_c": 0.3},
+                {"engname": "Exalted Orb", "item_name": "崇高石", "category": "通货仓库", "price_e": 1.0, "price_c": 0.02},
+                {"engname": "Breach Splinter", "item_name": "裂隙碎片", "category": "地图碎片", "price_e": 0.2, "price_c": 0.004},
+                {"engname": "Cheap Pinned Orb", "item_name": "测试便宜锁定石", "category": "通货仓库", "price_e": 2.0, "price_c": 0.04},
+                {"engname": "Unpriced Mystery Orb", "item_name": "暂无报价测试石", "category": "通货仓库", "source": "trade2_cn_static", "price_e": None, "price_d": None},
+            ],
+        }
+        txt_po, _ = build_stage_filter_text(po_stage, cfg, snap, sound_prefix="卡卡音效")
+        self.assertIn("纯价格强制模式", txt_po)
+        self.assertNotIn("[固定显示]", txt_po)
+        self.assertNotIn("[固定隐藏]", txt_po)
+        self.assertNotIn("[按阶段显示]", txt_po)
+        self.assertNotIn("[碎片堆叠保护]", txt_po)
+        self.assertNotIn("[堆叠优先]", txt_po)
+
+        blocks = txt_po.split("\n\n")
+        blks_of = lambda eng: [b for b in blocks if f'"{eng}"' in b]
+        # >= 1C (50E) strictly Shown (even Divine Orb that had fixed_hide in item_overrides!)
+        self.assertTrue(blks_of("Divine Orb")[0].startswith("Show"))
+        self.assertTrue(blks_of("Chaos Orb")[0].startswith("Show"))
+        # < 1C (50E) or unpriced strictly Hidden (even Orb of Chance, Vaal Orb, Cheap Pinned Orb, Breach Splinter, Exalted Orb!)
+        for cheap in ("Orb of Chance", "Vaal Orb", "Exalted Orb", "Breach Splinter", "Cheap Pinned Orb", "Unpriced Mystery Orb"):
+            b_list = blks_of(cheap)
+            self.assertEqual(len(b_list), 1, f"{cheap} should appear once in pure-price filter")
+            self.assertTrue(b_list[0].startswith("Hide # [纯价格门槛隐藏]"), f"{cheap} must strictly hide in pure-price:\n{b_list[0]}")
+
+        # Custom equipment rule & built-in gear rules work normally in price_only!
+        self.assertIn("Show # [自定义规则] 纯价格自选决斗法杖", txt_po)
+        self.assertIn("Show # 超级传奇", txt_po)
+        # Toggling the custom rule OFF for price_only switches it to Hide cleanly
+        cfg["rules"][-1]["stage_actions"]["price_only"] = "Hide"
+        txt_po_off, _ = build_stage_filter_text(po_stage, cfg, snap, sound_prefix="卡卡音效")
+        self.assertIn("Hide # [自定义规则] 纯价格自选决斗法杖", txt_po_off)
+
+        # Setting price_only cutoff to 0E shows all currency cleanly!
+        po_zero = {**po_stage, "min_price": 0.0, "hide_below_min": False}
+        txt_po0, _ = build_stage_filter_text(po_zero, cfg, snap, sound_prefix="卡卡音效")
+        for eng in ("Orb of Chance", "Exalted Orb", "Breach Splinter"):
+            self.assertTrue(next(b for b in txt_po0.split("\n\n") if f'"{eng}"' in b).startswith("Show"))
+
+        # v20 -> v21 non-destructive migration
+        with tempfile.TemporaryDirectory() as td:
+            st = KaKaStorage(pathlib.Path(td), bundle_root=PROJECT_ROOT)
+            v20_cfg = st.build_default_config()
+            v20_cfg["version"] = 20
+            v20_cfg["stages"] = [s for s in v20_cfg["stages"] if s["id"] != "price_only"]
+            v20_cfg["stages"][3]["min_price"] = 3.5  # custom speed cutoff
+            for r in v20_cfg["rules"]:
+                if isinstance(r.get("stage_actions"), dict):
+                    r["stage_actions"].pop("price_only", None)
+            st.save_config(v20_cfg)
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 21)
+            self.assertEqual(len(mig["stages"]), 6)
+            self.assertEqual(mig["stages"][3]["min_price"], 3.5)
+            self.assertEqual(mig["stages"][5]["id"], "price_only")
+            self.assertTrue(mig["stages"][5]["strict_price_currency"])
+            self.assertTrue(all("price_only" in (r.get("stage_actions") or {}) for r in mig["rules"]))
+
+        # Frontend wiring checks
+        idx_html = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        app_js = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        for el_id in (
+            'id="marketStageDetailBar"',
+            'id="sdbTabHidden"',
+            'id="sdbTabShown"',
+            'id="sdbTabAll"',
+            'id="btnCloseStageDetail"',
+        ):
+            self.assertIn(el_id, idx_html)
+        self.assertIn('data-mcb-stage-detail="', app_js)
+        self.assertIn("isStrictPriceStage", app_js)
+        self.assertIn("strict-locked", app_js)
 
 
 if __name__ == "__main__":

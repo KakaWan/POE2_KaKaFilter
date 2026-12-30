@@ -13,10 +13,14 @@ from .filter_parser import parse_multistage_reference_filters
 from .models import (
     BRAND_NAME_ZH,
     DEFAULT_DATA_SOURCES,
+    DEFAULT_HIGH_VALUE_AUTO_SHOW,
+    DEFAULT_MARKET_STAGE_OVERRIDES,
     DEFAULT_PRICE_TIERS,
     DEFAULT_STAGES,
+    LEGACY_STATIC_MATERIAL_STAGE_OVERRIDES,
     PRICE_API_URL,
     PRICE_COOLDOWN_SECONDS,
+    REMOVED_REDUNDANT_MARKET_RULE_IDS,
     SOUND_DIR_NAME,
     STAGE_AWARE_UTILITY_CURRENCY_BASETYPES,
     STAGE_AWARE_UTILITY_RULE_IDS,
@@ -70,9 +74,15 @@ class KaKaStorage:
         )
         self.price_cache_file = self.data_dir / "price_cache.json"
         self.rate_limit_file = self.data_dir / "rate_limit.json"
-        self.discovery_log_file = self.data_dir / "discovery_log.json"
 
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        # Clean up retired discovery_log.json if left over from older versions
+        legacy_disc = self.data_dir / "discovery_log.json"
+        if legacy_disc.exists():
+            try:
+                legacy_disc.unlink()
+            except OSError:
+                pass
         self.rate_limiter = PriceUpdateRateLimiter(
             self.rate_limit_file, cooldown_seconds=PRICE_COOLDOWN_SECONDS
         )
@@ -279,14 +289,24 @@ class KaKaStorage:
         if self.default_template_file.exists():
             try:
                 data = json.loads(self.default_template_file.read_text(encoding="utf-8"))
-                return copy.deepcopy(data.get("rules") or [])
+                rules = copy.deepcopy(data.get("rules") or [])
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    sa = r.get("stage_actions")
+                    if isinstance(sa, dict) and "price_only" not in sa:
+                        sa["price_only"] = sa.get("mf", r.get("action", "Show"))
+                    sc = r.get("stage_conditions")
+                    if isinstance(sc, dict) and "mf" in sc and "price_only" not in sc:
+                        sc["price_only"] = copy.deepcopy(sc["mf"])
+                return rules
             except (OSError, json.JSONDecodeError):
                 pass
         return []
 
     def build_default_config(self) -> dict[str, Any]:
         return {
-            "version": 9,
+            "version": 21,
             "language": "zh",
             "api_url": PRICE_API_URL,
             "display_unit": "d",
@@ -296,7 +316,7 @@ class KaKaStorage:
             "stages": copy.deepcopy(DEFAULT_STAGES),
             "price_tiers": copy.deepcopy(DEFAULT_PRICE_TIERS),
             "rules": self.load_default_rules(),
-            "item_overrides": {},
+            "item_overrides": copy.deepcopy(DEFAULT_MARKET_STAGE_OVERRIDES),
             "tablet_overrides": {},
         }
 
@@ -328,10 +348,17 @@ class KaKaStorage:
                         st["filename"] = new_fn
             changed = True
 
-        # Remove deprecated 'price_only' stage (superseded by [5].打宝 which keeps high-value uniques & bases)
-        if isinstance(stages, list) and any(isinstance(s, dict) and s.get("id") == "price_only" for s in stages):
-            data["stages"] = [s for s in stages if not (isinstance(s, dict) and s.get("id") == "price_only")]
-            for order_idx, st in enumerate(data["stages"], start=1):
+        # Remove deprecated legacy (<v4) '仅价格' stage before v21 introduces the new strict_price_currency '纯价格' stage
+        if int(data.get("version") or 0) < 21 and isinstance(stages, list) and any(
+            isinstance(s, dict) and s.get("id") == "price_only" and not s.get("strict_price_currency") for s in stages
+        ):
+            data["stages"] = [
+                s
+                for s in stages
+                if not (isinstance(s, dict) and s.get("id") == "price_only" and not s.get("strict_price_currency"))
+            ]
+            stages = data["stages"]
+            for order_idx, st in enumerate(stages, start=1):
                 if isinstance(st, dict):
                     st["order"] = order_idx
             changed = True
@@ -373,17 +400,18 @@ class KaKaStorage:
 
         rules = data.get("rules")
         if isinstance(rules, list):
-            for r in rules:
-                if not isinstance(r, dict):
-                    continue
-                sa = r.get("stage_actions")
-                if isinstance(sa, dict) and "price_only" in sa:
-                    sa.pop("price_only", None)
-                    changed = True
-                sc = r.get("stage_conditions")
-                if isinstance(sc, dict) and "price_only" in sc:
-                    sc.pop("price_only", None)
-                    changed = True
+            if int(data.get("version") or 0) < 21:
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    sa = r.get("stage_actions")
+                    if isinstance(sa, dict) and "price_only" in sa:
+                        sa.pop("price_only", None)
+                        changed = True
+                    sc = r.get("stage_conditions")
+                    if isinstance(sc, dict) and "price_only" in sc:
+                        sc.pop("price_only", None)
+                        changed = True
 
             needs_late = any(
                 isinstance(r, dict)
@@ -550,8 +578,496 @@ class KaKaStorage:
             data["version"] = 9
             changed = True
 
-        if changed and int(data.get("version") or 0) < 9:
-            data["version"] = 9
+        # v10 migration (Single Source of Truth refactor):
+        # 1) Prune ~111 legacy currency/material rules from "装备与规则" that duplicated "通货与材料"
+        #    (preserving any user-set fixed_show/fixed_hide locks by migrating them into item_overrides).
+        # 2) Seed DEFAULT_MARKET_STAGE_OVERRIDES (stage_select) for functional utility currencies
+        #    (点金石/机会石/瓦尔宝珠/崇高石/工匠石/神庙通货等) so they stay controlled cleanly in "通货与材料".
+        # 3) Append explicit editable "新品与兜底保护" rules before rule_0230 so unlisted patch items never hide.
+        if int(data.get("version") or 0) < 10:
+            overrides = data.setdefault("item_overrides", {})
+            if not isinstance(overrides, dict):
+                overrides = {}
+                data["item_overrides"] = overrides
+            active_stages = [s for s in (data.get("stages") or []) if isinstance(s, dict) and s.get("id")]
+            all_stage_ids = [str(s["id"]) for s in active_stages] or ["campaign", "endgame", "late", "speed", "mf"]
+
+            if isinstance(rules, list):
+                kept_rules: list[dict[str, Any]] = []
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    if rid in REMOVED_REDUNDANT_MARKET_RULE_IDS:
+                        # Preserve explicit user locks (fixed_show / fixed_hide) into item_overrides
+                        pm = str(r.get("price_mode") or "")
+                        if pm in ("fixed_show", "fixed_hide"):
+                            for bt in r.get("base_types") or []:
+                                if isinstance(bt, str) and bt.strip() and bt not in overrides:
+                                    if pm == "fixed_hide":
+                                        overrides[bt] = {"mode": "fixed_hide"}
+                                    else:
+                                        overrides[bt] = {
+                                            "mode": "stage_select",
+                                            "stages": {sid: True for sid in all_stage_ids},
+                                        }
+                        changed = True
+                        continue
+                    kept_rules.append(r)
+
+                for idx_k, r in enumerate(kept_rules, start=1):
+                    r["order"] = idx_k
+                data["rules"] = kept_rules
+
+            # Seed default stage_select overrides for functional utility currencies without overwriting user edits
+            for eng, def_ov in DEFAULT_MARKET_STAGE_OVERRIDES.items():
+                if eng not in overrides:
+                    ov_copy = copy.deepcopy(def_ov)
+                    st_map = ov_copy.setdefault("stages", {})
+                    for st in active_stages:
+                        sid = str(st["id"])
+                        if sid not in st_map:
+                            src_id = str(st.get("cloned_from") or "endgame")
+                            st_map[sid] = bool(st_map.get(src_id, st_map.get("endgame", True)))
+                    overrides[eng] = ov_copy
+                    changed = True
+
+            data["version"] = 10
+            changed = True
+
+        # v12 migration:
+        # Remove all redundant rule_fallback_* rows from config['rules'] (the original rule_0230 全局设置
+        # at the bottom of the filter already guarantees unknown/new items are never hidden).
+        if int(data.get("version") or 0) < 12:
+            cur_rules = data.get("rules")
+            if isinstance(cur_rules, list):
+                pruned_fb = [
+                    r
+                    for r in cur_rules
+                    if not (
+                        isinstance(r, dict)
+                        and (
+                            str(r.get("id") or "").startswith("rule_fallback_")
+                            or r.get("section") in ("类别兜底保护", "新品与兜底保护")
+                        )
+                    )
+                ]
+                for idx_k, r in enumerate(pruned_fb, start=1):
+                    r["order"] = idx_k
+                data["rules"] = pruned_fb
+            data.pop("enable_new_item_category_fallback", None)
+            data["version"] = 12
+            changed = True
+
+        # v13 migration:
+        # Sync multi-stage currency & material switches against Jianxin's 5 stages without overwriting
+        # user custom overrides (also updates untouched v10 Shard defaults 11000 -> 00000).
+        if int(data.get("version") or 0) < 13:
+            overrides = data.setdefault("item_overrides", {})
+            if not isinstance(overrides, dict):
+                overrides = {}
+                data["item_overrides"] = overrides
+            active_stages = [s for s in (data.get("stages") or []) if isinstance(s, dict) and s.get("id")]
+            v10_shard_default = {
+                "campaign": True,
+                "endgame": True,
+                "late": False,
+                "speed": False,
+                "mf": False,
+            }
+            for eng, def_ov in DEFAULT_MARKET_STAGE_OVERRIDES.items():
+                if eng not in overrides:
+                    ov_copy = copy.deepcopy(def_ov)
+                    st_map = ov_copy.setdefault("stages", {})
+                    for st in active_stages:
+                        sid = str(st["id"])
+                        if sid not in st_map:
+                            src_id = str(st.get("cloned_from") or "endgame")
+                            st_map[sid] = bool(st_map.get(src_id, st_map.get("endgame", True)))
+                    overrides[eng] = ov_copy
+                    changed = True
+                elif eng in ("Transmutation Shard", "Regal Shard", "Artificer's Shard"):
+                    cur_ov = overrides.get(eng)
+                    if (
+                        isinstance(cur_ov, dict)
+                        and cur_ov.get("mode") == "stage_select"
+                        and isinstance(cur_ov.get("stages"), dict)
+                        and all(cur_ov["stages"].get(k) == v for k, v in v10_shard_default.items())
+                    ):
+                        for sid in list(cur_ov["stages"].keys()):
+                            cur_ov["stages"][sid] = False
+                        changed = True
+            data["version"] = 13
+            changed = True
+
+        # v14 migration:
+        # 1) All Shards (Transmutation/Artificer/Regal Shard) Show in Campaign (10000) if still untouched 00000/11000.
+        # 2) Release high-value / >=5E items that v10/v13 previously pinned to all-true stage_select (11111)
+        #    back to clean live 'auto' (跟随价格) — preserving any custom sound/minimap override on those items!
+        if int(data.get("version") or 0) < 14:
+            overrides = data.setdefault("item_overrides", {})
+            if isinstance(overrides, dict):
+                v13_all_true_released = {
+                    "Architect's Orb",
+                    "Orb of Extraction",
+                    "Vaal Cultivation Orb",
+                    "Vaal Catalysing Infuser",
+                    "Crystallised Corruption",
+                    "Core Destabiliser",
+                    "Vaal Blacksmith's Infuser",
+                    "Vaal Armourer's Infuser",
+                    "Ancient Infuser",
+                    "Kamasa's Orb of Sacrifice",
+                    "Kopec's Orb of Sacrifice",
+                    "Yugul's Orb of Sacrifice",
+                    "Yaomac's Orb of Sacrifice",
+                    "Perfect Regal Orb",
+                    "Perfect Orb of Augmentation",
+                    "Perfect Orb of Transmutation",
+                    "Cryptic Key",
+                    "Gemcutter's Prism",
+                    "Olroth's Crest of the Sun",
+                    "Thaumaturgic Flux (Level 20)",
+                    "Void Flux",
+                    "Blazing Flux",
+                    "Chilling Flux",
+                    "Crackling Flux",
+                    "Twilight Reliquary Key",
+                    "Simulacrum Splinter",
+                    "Call of the Shadows",
+                    "Protective Alloy",
+                    "Transcendent Alloy",
+                    "Prismatic Alloy",
+                    "Expansive Alloy",
+                    "The Runebinder's Alloy",
+                    "Mystic Alloy",
+                    "The Runefather's Alloy",
+                    "Cyclonic Alloy",
+                    "Runic Alloy",
+                    "Adaptive Alloy",
+                    "Bloodvial of Rithva",
+                    "Sanguar Resin",
+                    "Sanguar Thread",
+                    "Sanguar Oil",
+                    "Crimson Iron",
+                    "Neural Catalyst",
+                    "Refined Carapace Catalyst",
+                    "Chayula's Catalyst",
+                    "Tul's Catalyst",
+                    "Refined Neural Catalyst",
+                    "Refined Chayula's Catalyst",
+                    "Refined Flesh Catalyst",
+                    "Esh's Catalyst",
+                    "Refined Skittering Catalyst",
+                    "Adaptive Catalyst",
+                    "Flesh Catalyst",
+                    "Refined Adaptive Catalyst",
+                    "Skittering Catalyst",
+                    "Uul-Netol's Catalyst",
+                }
+                for eng in v13_all_true_released:
+                    cur_ov = overrides.get(eng)
+                    if (
+                        isinstance(cur_ov, dict)
+                        and cur_ov.get("mode") == "stage_select"
+                        and isinstance(cur_ov.get("stages"), dict)
+                        and all(bool(cur_ov["stages"].get(k, True)) for k in ("campaign", "endgame", "late", "speed", "mf"))
+                    ):
+                        has_media = (
+                            str(cur_ov.get("sound_mode") or "auto").lower() in ("none", "custom")
+                            or bool(cur_ov.get("minimap_override"))
+                        )
+                        if has_media:
+                            cur_ov["mode"] = "auto"
+                            cur_ov.pop("stages", None)
+                            cur_ov.pop("min_tier_id", None)
+                            cur_ov.pop("tier_id", None)
+                        else:
+                            overrides.pop(eng, None)
+                        changed = True
+
+                for shard_eng in ("Transmutation Shard", "Artificer's Shard", "Regal Shard"):
+                    cur_ov = overrides.get(shard_eng)
+                    if (
+                        isinstance(cur_ov, dict)
+                        and cur_ov.get("mode") == "stage_select"
+                        and isinstance(cur_ov.get("stages"), dict)
+                        and not any(bool(v) for v in cur_ov["stages"].values())
+                    ):
+                        cur_ov["stages"]["campaign"] = True
+                        changed = True
+            data["version"] = 14
+            changed = True
+
+        # v15 migration (Stage-Direct + High-Value Auto-Show Guard):
+        # 1) Add high_value_auto_show (default enabled >= 1C) so price spikes never get hidden.
+        # 2) NEVER alter or overwrite any user's stage switches! Only prune purely redundant
+        #    no-floor / all-True / no-custom-media entries (equivalent to implicit all-stages-ON).
+        if int(data.get("version") or 0) < 15:
+            if not isinstance(data.get("high_value_auto_show"), dict):
+                data["high_value_auto_show"] = copy.deepcopy(DEFAULT_HIGH_VALUE_AUTO_SHOW)
+            overrides = data.get("item_overrides")
+            if isinstance(overrides, dict):
+                stage_ids = [
+                    str(s.get("id"))
+                    for s in (data.get("stages") or [])
+                    if isinstance(s, dict) and s.get("id")
+                ] or ["campaign", "endgame", "late", "speed", "mf"]
+                for eng in list(overrides.keys()):
+                    cur_ov = overrides.get(eng)
+                    if not isinstance(cur_ov, dict):
+                        continue
+                    if cur_ov.get("mode") != "stage_select":
+                        continue
+                    st_map = cur_ov.get("stages")
+                    has_floor = bool(str(cur_ov.get("min_tier_id") or cur_ov.get("tier_id") or "").strip())
+                    has_media = (
+                        str(cur_ov.get("sound_mode") or "auto").lower() in ("none", "custom")
+                        or bool(cur_ov.get("minimap_override"))
+                    )
+                    if (
+                        not has_floor
+                        and not has_media
+                        and isinstance(st_map, dict)
+                        and all(bool(st_map.get(sid, True)) for sid in stage_ids)
+                    ):
+                        overrides.pop(eng, None)
+            data["version"] = 15
+            changed = True
+
+        # v16 migration:
+        # Non-destructively seed Jianxin-aligned stage switches for Scroll of Wisdom (10000)
+        # and Uncut Skill/Support Gems (Level 1..19 / 1..5) ONLY when absent from item_overrides,
+        # never overwriting any user's manually edited switches!
+        if int(data.get("version") or 0) < 16:
+            overrides = data.setdefault("item_overrides", {})
+            if isinstance(overrides, dict):
+                active_stages = [s for s in (data.get("stages") or []) if isinstance(s, dict) and s.get("id")]
+                v16_seed_keys = [
+                    "Scroll of Wisdom",
+                    "Uncut Skill Gem (Level 19)",
+                    *[f"Uncut Skill Gem (Level {lvl})" for lvl in range(1, 19)],
+                    *[f"Uncut Support Gem (Level {lvl})" for lvl in range(1, 6)],
+                ]
+                for eng in v16_seed_keys:
+                    if eng not in overrides and eng in DEFAULT_MARKET_STAGE_OVERRIDES:
+                        ov_copy = copy.deepcopy(DEFAULT_MARKET_STAGE_OVERRIDES[eng])
+                        st_map = ov_copy.setdefault("stages", {})
+                        for st in active_stages:
+                            sid = str(st["id"])
+                            if sid not in st_map:
+                                src_id = str(st.get("cloned_from") or "endgame")
+                                st_map[sid] = bool(st_map.get(src_id, st_map.get("endgame", True)))
+                        overrides[eng] = ov_copy
+            data["version"] = 16
+            changed = True
+
+        # v17 migration:
+        # Non-destructively seed Jianxin-aligned stage switches for Thaumaturgic Flux (Level 8..19) (11000)
+        # and Vision/Lesser Charging Runes (11100) ONLY when absent from item_overrides.
+        if int(data.get("version") or 0) < 17:
+            overrides = data.setdefault("item_overrides", {})
+            if isinstance(overrides, dict):
+                active_stages = [s for s in (data.get("stages") or []) if isinstance(s, dict) and s.get("id")]
+                v17_seed_keys = [
+                    "Lesser Vision Rune",
+                    "Vision Rune",
+                    "Greater Vision Rune",
+                    "Lesser Charging Rune",
+                    *[f"Thaumaturgic Flux (Level {lvl})" for lvl in range(8, 20)],
+                ]
+                for eng in v17_seed_keys:
+                    if eng not in overrides and eng in DEFAULT_MARKET_STAGE_OVERRIDES:
+                        ov_copy = copy.deepcopy(DEFAULT_MARKET_STAGE_OVERRIDES[eng])
+                        st_map = ov_copy.setdefault("stages", {})
+                        for st in active_stages:
+                            sid = str(st["id"])
+                            if sid not in st_map:
+                                src_id = str(st.get("cloned_from") or "endgame")
+                                st_map[sid] = bool(st_map.get(src_id, st_map.get("endgame", True)))
+                        overrides[eng] = ov_copy
+            data["version"] = 17
+            changed = True
+
+        # v18 migration:
+        # Non-destructively seed the remaining 19 Jianxin [1..5]-aligned stage switches
+        # (Charging Rune, Fenumus' Rune of Agony, Revered/Warding Starlit Ore, Jiquani/Vizoma Soul Cores,
+        # Bat Idol, Kulemak's Dominion / Arbiter's Reach / Kalisa's Crescendo, and 3 Omens)
+        # ONLY when absent from item_overrides — never overwriting any existing user stage switches!
+        if int(data.get("version") or 0) < 18:
+            overrides = data.setdefault("item_overrides", {})
+            if isinstance(overrides, dict):
+                active_stages = [s for s in (data.get("stages") or []) if isinstance(s, dict) and s.get("id")]
+                v18_seed_keys = [
+                    "Charging Rune",
+                    "Fenumus' Rune of Agony",
+                    "Revered Starlit Ore",
+                    "Warding Starlit Ore",
+                    "Jiquani's Soul Core of Quaking",
+                    "Jiquani's Soul Core of Severing",
+                    "Jiquani's Soul Core of Radiance",
+                    "Jiquani's Soul Core of Malediction",
+                    "Jiquani's Soul Core of Thundering",
+                    "Jiquani's Soul Core of Targeting",
+                    "Jiquani's Soul Core of Munitions",
+                    "Soul Core of Vizoma",
+                    "Bat Idol",
+                    "Kulemak's Dominion",
+                    "Arbiter's Reach",
+                    "Kalisa's Crescendo",
+                    "Omen of Homogenising Coronation",
+                    "Omen of Homogenising Exaltation",
+                    "Omen of Corruption",
+                ]
+                for eng in v18_seed_keys:
+                    if eng not in overrides and eng in DEFAULT_MARKET_STAGE_OVERRIDES:
+                        ov_copy = copy.deepcopy(DEFAULT_MARKET_STAGE_OVERRIDES[eng])
+                        st_map = ov_copy.setdefault("stages", {})
+                        for st in active_stages:
+                            sid = str(st["id"])
+                            if sid not in st_map:
+                                src_id = str(st.get("cloned_from") or "endgame")
+                                st_map[sid] = bool(st_map.get(src_id, st_map.get("endgame", True)))
+                        overrides[eng] = ov_copy
+            data["version"] = 18
+            changed = True
+
+        # v19 migration:
+        # 1) Add per-category per-stage cutoff map (`category_stage_cutoffs`, empty = follow stage default).
+        # 2) Fix price-inverted Crest defaults monotonically without overwriting user customizations:
+        #    Uhtred's Crest of the Chalice (0.82E) -> 11000 when absent;
+        #    Vorana's Crest of the Scythe (2.79E) -> 11110 only if still untouched legacy 11000.
+        if int(data.get("version") or 0) < 19:
+            if not isinstance(data.get("category_stage_cutoffs"), dict):
+                data["category_stage_cutoffs"] = {}
+            overrides = data.setdefault("item_overrides", {})
+            if isinstance(overrides, dict):
+                active_stages = [s for s in (data.get("stages") or []) if isinstance(s, dict) and s.get("id")]
+                uhtred = "Uhtred's Crest of the Chalice"
+                if uhtred not in overrides and uhtred in DEFAULT_MARKET_STAGE_OVERRIDES:
+                    ov_copy = copy.deepcopy(DEFAULT_MARKET_STAGE_OVERRIDES[uhtred])
+                    st_map = ov_copy.setdefault("stages", {})
+                    for st in active_stages:
+                        sid = str(st["id"])
+                        if sid not in st_map:
+                            src_id = str(st.get("cloned_from") or "endgame")
+                            st_map[sid] = bool(st_map.get(src_id, st_map.get("endgame", True)))
+                    overrides[uhtred] = ov_copy
+                vorana = "Vorana's Crest of the Scythe"
+                cur_v = overrides.get(vorana)
+                legacy_vorana_11000 = {
+                    "campaign": True,
+                    "endgame": True,
+                    "late": False,
+                    "speed": False,
+                    "mf": False,
+                }
+                if (
+                    isinstance(cur_v, dict)
+                    and cur_v.get("mode") == "stage_select"
+                    and isinstance(cur_v.get("stages"), dict)
+                    and all(cur_v["stages"].get(k) == v for k, v in legacy_vorana_11000.items())
+                ):
+                    cur_v["stages"]["late"] = True
+                    cur_v["stages"]["speed"] = True
+            data["version"] = 19
+            changed = True
+
+        # v20 migration (Live Per-Stage & Per-Category Threshold Engine):
+        # 1) Retire high_value_auto_show (live cutoffs natively auto-show price spikes without fighting >=2C cutoffs).
+        # 2) Normalize stage cutoff semantics: min_price == 0 means Show All, min_price > 0 means live hide below.
+        #    (Untouched endgame 0.5E + hide_below_min=False -> 0.0E so Endgame keeps showing all;
+        #     untouched late 0.5E + hide_below_min=False -> hide_below_min=True.)
+        # 3) Release ONLY untouched legacy pure-market material stage defaults (Essences, Runes, Soul Cores,
+        #    Idols, Omens, Crests, Liquid Emotions, Lineage Supports, Starlit Ore, Abyss Bones) back to live
+        #    cutoff auto mode, while preserving EVERY item the user customized (stages, floor, sound, minimap)!
+        if int(data.get("version") or 0) < 20:
+            data.pop("high_value_auto_show", None)
+            data.pop("category_stage_cutoffs", None)
+            for st in data.get("stages") or []:
+                if not isinstance(st, dict):
+                    continue
+                sid = str(st.get("id") or "")
+                mp = float(st.get("min_price") or 0.0)
+                if sid == "endgame" and abs(mp - 0.5) < 1e-6 and not st.get("hide_below_min", False):
+                    st["min_price"] = 0.0
+                    st["hide_below_min"] = False
+                else:
+                    st["hide_below_min"] = mp > 0.0
+
+            overrides = data.get("item_overrides")
+            if isinstance(overrides, dict):
+                builtin_keys = ("campaign", "endgame", "late", "speed", "mf")
+                legacy_alt_vorana = {"campaign": True, "endgame": True, "late": False, "speed": False, "mf": False}
+                for eng, leg_def in LEGACY_STATIC_MATERIAL_STAGE_OVERRIDES.items():
+                    cur_ov = overrides.get(eng)
+                    if not isinstance(cur_ov, dict) or cur_ov.get("mode") != "stage_select":
+                        continue
+                    st_map = cur_ov.get("stages")
+                    if not isinstance(st_map, dict):
+                        continue
+                    leg_st = leg_def.get("stages") or {}
+                    matches_legacy = all(bool(st_map.get(k, True)) == bool(leg_st.get(k, True)) for k in builtin_keys)
+                    if not matches_legacy and eng == "Vorana's Crest of the Scythe":
+                        matches_legacy = all(bool(st_map.get(k, True)) == v for k, v in legacy_alt_vorana.items())
+                    if not matches_legacy:
+                        continue
+                    has_floor = bool(str(cur_ov.get("min_tier_id") or cur_ov.get("tier_id") or "").strip())
+                    has_media = (
+                        str(cur_ov.get("sound_mode") or "auto").lower() in ("none", "custom")
+                        or bool(cur_ov.get("minimap_override"))
+                    )
+                    if has_floor or has_media:
+                        cur_ov["mode"] = "auto"
+                        cur_ov.pop("stages", None)
+                    else:
+                        overrides.pop(eng, None)
+            data["version"] = 20
+            changed = True
+
+        # v21 migration (Strict Pure-Price 6th Built-in Stage + Sidebar Stage Detail View):
+        # Adds built-in [6].纯价格 (id='price_only', strict_price_currency=True) where ALL currency & materials
+        # strictly follow ONLY this stage's price cutoff (no per-currency stage switches), while Gear & Base
+        # Rules and custom rules remain fully editable per stage (cloned from 'mf' defaults).
+        if int(data.get("version") or 0) < 21:
+            stages_v21 = data.get("stages")
+            if isinstance(stages_v21, list):
+                po_def = copy.deepcopy(next(s for s in DEFAULT_STAGES if s["id"] == "price_only"))
+                existing_po = next((s for s in stages_v21 if isinstance(s, dict) and s.get("id") == "price_only"), None)
+                if existing_po is not None:
+                    existing_po["strict_price_currency"] = True
+                elif len(stages_v21) < 10:
+                    insert_at = len(stages_v21)
+                    for idx, st in enumerate(stages_v21):
+                        if isinstance(st, dict) and st.get("id") == "mf":
+                            insert_at = idx + 1
+                            break
+                    stages_v21.insert(insert_at, po_def)
+                    for order_idx, st in enumerate(stages_v21, start=1):
+                        if isinstance(st, dict):
+                            st["order"] = order_idx
+                            if st.get("is_custom"):
+                                nm_part = str(st.get("name_zh") or st.get("id"))
+                                st["filename"] = f"卡卡过滤[{order_idx}].{nm_part}.filter"
+            rules_v21 = data.get("rules")
+            if isinstance(rules_v21, list):
+                for r in rules_v21:
+                    if not isinstance(r, dict):
+                        continue
+                    sa = r.get("stage_actions")
+                    if not isinstance(sa, dict):
+                        sa = {}
+                        r["stage_actions"] = sa
+                    if "price_only" not in sa:
+                        sa["price_only"] = sa.get("mf", r.get("action", "Show"))
+                    sc = r.get("stage_conditions")
+                    if isinstance(sc, dict) and "mf" in sc and "price_only" not in sc:
+                        sc["price_only"] = copy.deepcopy(sc["mf"])
+            data["version"] = 21
+            changed = True
+
+        if changed and int(data.get("version") or 0) < 21:
+            data["version"] = 21
         return changed
 
     def load_config(self) -> dict[str, Any]:
@@ -605,20 +1121,3 @@ class KaKaStorage:
         tmp = self.price_cache_file.with_suffix(".tmp")
         tmp.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.price_cache_file)
-
-    def load_discovery_log(self) -> dict[str, Any] | None:
-        if not self.discovery_log_file.exists():
-            return None
-        try:
-            data = json.loads(self.discovery_log_file.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-        except (OSError, json.JSONDecodeError):
-            pass
-        return None
-
-    def save_discovery_log(self, log: dict[str, Any]) -> None:
-        self.data_dir.mkdir(parents=True, exist_ok=True)
-        tmp = self.discovery_log_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self.discovery_log_file)

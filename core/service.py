@@ -10,9 +10,6 @@ import threading
 import time
 from typing import Any
 
-NEW_ITEM_TTL_DAYS = 14
-NEW_ITEM_TTL_SECONDS = NEW_ITEM_TTL_DAYS * 86400  # Keep newly discovered items highlighted for 14 days (2 weeks) until acknowledged
-
 from .catalog_sync import sync_base_items_catalog
 from .filter_builder import (
     build_stage_filter_text,
@@ -20,15 +17,23 @@ from .filter_builder import (
     generate_all_filters,
 )
 from .filter_parser import parse_filter_text
-from .intl_fallback import fetch_intl_fallback_items, merge_intl_fill_missing_only
+from .intl_fallback import (
+    fetch_cn_trade2_exchange_catalog,
+    fetch_intl_fallback_items,
+    merge_intl_fill_missing_only,
+    merge_trade2_exchange_catalog_fill_missing,
+    preserve_cached_items_on_partial_failure,
+)
 from .models import (
     BASE_TYPE_ALIASES,
     BRAND_NAME_ZH,
     BUILTIN_STAGE_IDS,
     CATEGORY_DEFAULT_SOUNDS,
     DEFAULT_DATA_SOURCES,
+    DEFAULT_MARKET_STAGE_OVERRIDES,
     DEFAULT_PRICE_TIERS,
     DROPDOWN_OPTIONS,
+    KNOWN_ITEM_SOUNDS,
     MAX_STAGES,
     PRICE_API_URL,
     SOUND_DIR_NAME,
@@ -61,177 +66,35 @@ class KaKaFilterService:
         self._config_lock = threading.RLock()
         self._catalog_lock = threading.Lock()
 
-    def _build_template_matcher(self):
-        """Return a matcher following real POE2 BaseType substring/exact & Class matching semantics."""
-        rules = self.storage.load_default_rules()
-        # Exclude generic global catch-alls (活动通货 / 全局设置) so truly new currencies are still detected
-        excluded_titles = {"活动通货", "全局设置"}
-        effective = [r for r in rules if r.get("title") not in excluded_titles]
-
-        def _is_covered_by_template(eng: str, inferred_cls: str) -> bool:
-            if not eng:
-                return True
-            for r in effective:
-                bts = r.get("base_types") or []
-                clss = r.get("classes") or []
-                if bts:
-                    if r.get("base_type_exact"):
-                        if eng in bts:
-                            return True
-                    else:
-                        if any(bt and (bt in eng) for bt in bts):
-                            return True
-                elif clss and inferred_cls and inferred_cls in clss:
-                    return True
-            return False
-
-        return _is_covered_by_template
-
-    def _annotate_items_discovery(
-        self,
-        snapshot: dict[str, Any],
-        prev_snapshot: dict[str, Any] | None = None,
-        mark_diff: bool = False,
-        now_epoch: float | None = None,
-    ) -> dict[str, Any]:
-        """Annotate market items & tablets with inferred POE2 Class, true template-new flag, and persistent 14-day NEW flag."""
-        now = float(now_epoch if now_epoch is not None else time.time())
-        now_iso = time.strftime("%m-%d %H:%M", time.localtime(now))
-        is_covered_by_template = self._build_template_matcher()
-
-        log = self.storage.load_discovery_log()
-        log_changed = False
-        if log is None:
-            # First-time baseline seed from prev_snapshot (if available) or current snapshot
-            seed_src = prev_snapshot if prev_snapshot is not None else snapshot
-            seed_items: dict[str, Any] = {}
-            for it in (seed_src or {}).get("items") or []:
-                eng = it.get("engname")
-                if eng:
-                    seed_items[eng] = {"first_seen_epoch": now, "first_seen_iso": now_iso, "acknowledged": True}
-            seed_tabs: dict[str, Any] = {}
-            s_tab = (seed_src or {}).get("tablets") or {}
-            for x in s_tab.get("whole_tablets") or []:
-                if x.get("id"):
-                    seed_tabs[x["id"]] = {"first_seen_epoch": now, "first_seen_iso": now_iso, "acknowledged": True}
-            for x in s_tab.get("unique_bases") or []:
-                if x.get("base_en"):
-                    seed_tabs[f"unique_base:{x['base_en']}"] = {"first_seen_epoch": now, "first_seen_iso": now_iso, "acknowledged": True}
-            for x in s_tab.get("affixes") or []:
-                if x.get("id"):
-                    seed_tabs[x["id"]] = {"first_seen_epoch": now, "first_seen_iso": now_iso, "acknowledged": True}
-            log = {"version": 1, "ttl_days": NEW_ITEM_TTL_DAYS, "known_items": seed_items, "known_tablets": seed_tabs}
-            log_changed = True
-
-        known_items: dict[str, Any] = log.setdefault("known_items", {})
-        known_tabs: dict[str, Any] = log.setdefault("known_tablets", {})
-
-        def _is_active_new(rec: dict[str, Any]) -> bool:
-            if rec.get("acknowledged", False):
-                return False
-            age = now - float(rec.get("first_seen_epoch") or 0.0)
-            return age <= NEW_ITEM_TTL_SECONDS
-
-        new_items_list: list[dict[str, Any]] = []
-        template_new_count = 0
-
+    @staticmethod
+    def _annotate_item_classes(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Annotate market items & tablets with inferred POE2 Class and strip retired discovery keys."""
+        if not isinstance(snapshot, dict):
+            return snapshot
+        snapshot.pop("discovery", None)
         for it in snapshot.get("items") or []:
+            if not isinstance(it, dict):
+                continue
             eng = it.get("engname") or ""
-            inferred_cls = infer_poe2_item_class(eng, it.get("category", ""))
-            it["inferred_class"] = inferred_cls
-            is_tpl_new = not is_covered_by_template(eng, inferred_cls)
-            it["is_template_new"] = is_tpl_new
-            if is_tpl_new:
-                template_new_count += 1
-
-            rec = known_items.get(eng)
-            if rec is None and eng:
-                rec = {
-                    "first_seen_epoch": now,
-                    "first_seen_iso": now_iso,
-                    "acknowledged": not mark_diff,
-                }
-                known_items[eng] = rec
-                log_changed = True
-
-            is_new = bool(rec and _is_active_new(rec))
-            it["is_new"] = is_new
-            it["first_seen_iso"] = (rec or {}).get("first_seen_iso", "")
-            if is_new:
-                new_items_list.append(
-                    {
-                        "kind": "market",
-                        "engname": eng,
-                        "item_name": it.get("item_name") or eng,
-                        "category": it.get("category") or "",
-                        "inferred_class": inferred_cls,
-                        "first_seen_iso": it["first_seen_iso"],
-                        "price_d": it.get("price_d"),
-                        "price_e": it.get("price_e"),
-                    }
-                )
-
-        tab = snapshot.get("tablets") or {}
-        new_tablets_count = 0
-
-        def _tag_tablet(row: dict[str, Any], tid: str) -> None:
-            nonlocal log_changed, new_tablets_count
-            row["inferred_class"] = "Tablet"
-            rec = known_tabs.get(tid)
-            if rec is None and tid:
-                rec = {
-                    "first_seen_epoch": now,
-                    "first_seen_iso": now_iso,
-                    "acknowledged": not mark_diff,
-                }
-                known_tabs[tid] = rec
-                log_changed = True
-            is_new = bool(rec and _is_active_new(rec))
-            row["is_new"] = is_new
-            row["first_seen_iso"] = (rec or {}).get("first_seen_iso", "")
-            if is_new:
-                new_tablets_count += 1
-
-        for row in tab.get("whole_tablets") or []:
-            _tag_tablet(row, str(row.get("id") or ""))
-        for ub in tab.get("unique_bases") or []:
-            _tag_tablet(ub, f"unique_base:{ub.get('base_en')}")
-        for af in tab.get("affixes") or []:
-            _tag_tablet(af, str(af.get("id") or ""))
-
-        if log_changed:
-            self.storage.save_discovery_log(log)
-
-        snapshot["discovery"] = {
-            "ttl_days": NEW_ITEM_TTL_DAYS,
-            "new_market_count": len(new_items_list),
-            "new_tablet_count": new_tablets_count,
-            "template_new_count": template_new_count,
-            "new_items": new_items_list[:100],
-        }
+            it["inferred_class"] = infer_poe2_item_class(eng, it.get("category", ""))
+            it.pop("is_new", None)
+            it.pop("is_template_new", None)
+            it.pop("first_seen_iso", None)
+        tab = snapshot.get("tablets")
+        if isinstance(tab, dict):
+            for key in ("whole_tablets", "unique_bases", "affixes"):
+                for row in tab.get(key) or []:
+                    if isinstance(row, dict):
+                        row["inferred_class"] = "Tablet"
+                        row.pop("is_new", None)
+                        row.pop("first_seen_iso", None)
         return snapshot
-
-    def acknowledge_new_items(self) -> dict[str, Any]:
-        """Mark all currently highlighted 14-day NEW items/tablets as acknowledged (read)."""
-        log = self.storage.load_discovery_log() or {"version": 1, "ttl_days": NEW_ITEM_TTL_DAYS, "known_items": {}, "known_tablets": {}}
-        cleared = 0
-        for bucket in (log.get("known_items") or {}, log.get("known_tablets") or {}):
-            for rec in bucket.values():
-                if isinstance(rec, dict) and not rec.get("acknowledged", False):
-                    rec["acknowledged"] = True
-                    cleared += 1
-        self.storage.save_discovery_log(log)
-        price_cache = self.storage.load_price_cache()
-        if price_cache:
-            price_cache = self._annotate_items_discovery(price_cache, prev_snapshot=None, mark_diff=False)
-            self.storage.save_price_cache(price_cache)
-        return {"cleared": cleared, "prices": price_cache}
 
     def get_bootstrap_state(self) -> dict[str, Any]:
         config = self.storage.load_config()
         price_cache = self.storage.load_price_cache()
         if price_cache:
-            price_cache = self._annotate_items_discovery(price_cache, prev_snapshot=None, mark_diff=False)
+            price_cache = self._annotate_item_classes(price_cache)
         available_units = (price_cache or {}).get("available_units") or ["e", "c", "d"]
 
         # Build league dropdown choices from cached discovery + defaults
@@ -259,6 +122,8 @@ class KaKaFilterService:
             "sound_files": self.storage.list_sound_files(),
             "category_default_sounds": CATEGORY_DEFAULT_SOUNDS,
             "value_tiered_voice_categories": sorted(VALUE_TIERED_VOICE_CATEGORIES),
+            "known_item_sounds": KNOWN_ITEM_SOUNDS,
+            "default_market_stage_overrides": DEFAULT_MARKET_STAGE_OVERRIDES,
             "detected_dirs": self.storage.detect_poe2_filter_dirs(),
             "license_text": self.storage.load_license_text(),
         }
@@ -444,6 +309,12 @@ class KaKaFilterService:
                 if isinstance(sc, dict) and tpl_id in sc:
                     sc[new_id] = copy.deepcopy(sc[tpl_id])
 
+            # Clone per-stage checkboxes on stage_select market items
+            for ov in (current.get("item_overrides") or {}).values():
+                if isinstance(ov, dict) and ov.get("mode") == "stage_select":
+                    sm = ov.setdefault("stages", {})
+                    sm[new_id] = bool(sm.get(tpl_id, sm.get("endgame", True)))
+
             self.storage.save_config(current)
             return {"stage": new_stage, "config": current}
 
@@ -480,8 +351,63 @@ class KaKaFilterService:
                 if isinstance(sc, dict):
                     sc.pop(sid, None)
 
+            for ov in (current.get("item_overrides") or {}).values():
+                if isinstance(ov, dict) and isinstance(ov.get("stages"), dict):
+                    ov["stages"].pop(sid, None)
+
             self.storage.save_config(current)
             return {"deleted_id": sid, "config": current}
+
+    def delete_stages_batch(self, stage_ids: list[str]) -> dict[str, Any]:
+        """Batch-delete multiple user-created custom stages cleanly (built-in stages are skipped)."""
+        requested = [str(x or "").strip() for x in (stage_ids or []) if str(x or "").strip()]
+        if not requested:
+            raise ValueError("请先勾选要删除的自定义阶段。")
+        deletable = [sid for sid in dict.fromkeys(requested) if sid not in BUILTIN_STAGE_IDS]
+        skipped_builtin = [sid for sid in dict.fromkeys(requested) if sid in BUILTIN_STAGE_IDS]
+        if not deletable:
+            raise ValueError("内置默认阶段不可删除（如需停止生成可取消勾选“启用”）。")
+
+        with self._config_lock:
+            current = self.storage.load_config()
+            stages: list[dict[str, Any]] = current.get("stages") or []
+            existing_ids = {str(s.get("id")) for s in stages if isinstance(s, dict)}
+            to_delete = [sid for sid in deletable if sid in existing_ids]
+            if not to_delete:
+                raise ValueError("未找到可删除的自定义阶段。")
+            del_set = set(to_delete)
+
+            remaining = [s for s in stages if s.get("id") not in del_set]
+            for idx, st in enumerate(remaining, start=1):
+                st["order"] = idx
+                if st.get("is_custom"):
+                    safe_part = self._sanitize_stage_filename_part(str(st.get("name_zh") or st.get("id")))
+                    st["filename"] = f"{BRAND_NAME_ZH}[{idx}].{safe_part}.filter"
+            current["stages"] = remaining
+
+            for r in current.get("rules") or []:
+                if not isinstance(r, dict):
+                    continue
+                sa = r.get("stage_actions")
+                if isinstance(sa, dict):
+                    for sid in to_delete:
+                        sa.pop(sid, None)
+                sc = r.get("stage_conditions")
+                if isinstance(sc, dict):
+                    for sid in to_delete:
+                        sc.pop(sid, None)
+
+            for ov in (current.get("item_overrides") or {}).values():
+                if isinstance(ov, dict) and isinstance(ov.get("stages"), dict):
+                    for sid in to_delete:
+                        ov["stages"].pop(sid, None)
+
+            self.storage.save_config(current)
+            return {
+                "deleted_ids": to_delete,
+                "skipped_builtin": skipped_builtin,
+                "config": current,
+            }
 
     def import_filter_content(self, filter_text: str) -> dict[str, Any]:
         """Parse an uploaded or pasted .filter file and update the rule table."""
@@ -565,10 +491,17 @@ class KaKaFilterService:
         }
         intl_items: list[dict[str, Any]] = []
         intl_health: dict[str, Any] = {"status": "disabled"}
+        cn_static_items: list[dict[str, Any]] = []
+        cn_static_health: dict[str, Any] = {"status": "skipped", "catalog_count": 0}
+        base_catalog = self.storage.load_base_items_catalog()
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
             fut_tablets = None
             fut_intl = None
+            fut_cn_static = pool.submit(
+                fetch_cn_trade2_exchange_catalog,
+                base_items_catalog=base_catalog,
+            )
             if enable_whole or enable_affixes:
                 fut_tablets = pool.submit(
                     fetch_cn_tablet_market,
@@ -605,11 +538,29 @@ class KaKaFilterService:
                 except Exception as exc:
                     intl_health = {"status": "error", "error": str(exc)}
 
+            try:
+                cn_static_items, cn_static_health = fut_cn_static.result()
+            except Exception as exc:
+                cn_static_health = {"status": "error", "error": str(exc), "catalog_count": 0}
+
         # 3. Merge international fallback strictly without overwriting any CN prices
         if enable_intl and intl_items:
             snapshot, merge_stats = merge_intl_fill_missing_only(snapshot, intl_items)
             intl_health = {**intl_health, **merge_stats}
+
+        # 3b. Preserve previously cached fallback/catalog items if any poe.ninja category timed out
+        if (intl_health.get("failed_categories") or intl_health.get("status") != "ok") and prev_cache:
+            snapshot, preserved_n = preserve_cached_items_on_partial_failure(snapshot, prev_cache)
+            if preserved_n:
+                intl_health = {**intl_health, "preserved_from_cache": preserved_n}
+
+        # 3c. Fill remaining official Tencent CN Trade2 Currency Exchange items (domestic server, never overwrites prices)
+        if cn_static_items:
+            snapshot, static_added = merge_trade2_exchange_catalog_fill_missing(snapshot, cn_static_items)
+            cn_static_health = {**cn_static_health, "added_missing": static_added}
+
         source_health["intl_fallback"] = intl_health
+        source_health["cn_trade2_static"] = cn_static_health
 
         snapshot["tablets"] = {
             "fetched_at_iso": tablets_data.get("fetched_at_iso", ""),
@@ -620,7 +571,7 @@ class KaKaFilterService:
             "affixes": tablets_data.get("affixes", []),
         }
         snapshot["source_health"] = source_health
-        snapshot = self._annotate_items_discovery(snapshot, prev_snapshot=prev_cache, mark_diff=True)
+        snapshot = self._annotate_item_classes(snapshot)
         self.storage.save_price_cache(snapshot)
 
         # Reload latest config under lock AFTER network fetches complete so any user
@@ -678,8 +629,8 @@ class KaKaFilterService:
                 config["replace_sounds_on_update"] = bool(replace_sounds)
                 self.storage.save_config(config)
         snapshot = self.storage.load_price_cache()
-        if snapshot and "discovery" not in snapshot:
-            snapshot = self._annotate_items_discovery(snapshot, prev_snapshot=None, mark_diff=False)
+        if snapshot:
+            snapshot = self._annotate_item_classes(snapshot)
         resolved_out = self.storage.resolve_output_dir(config.get("output_dir"))
         gen_result = generate_all_filters(
             config,
@@ -714,8 +665,8 @@ class KaKaFilterService:
     def preview_stage(self, stage_id: str) -> dict[str, Any]:
         config = self.storage.load_config()
         snapshot = self.storage.load_price_cache()
-        if snapshot and "discovery" not in snapshot:
-            snapshot = self._annotate_items_discovery(snapshot, prev_snapshot=None, mark_diff=False)
+        if snapshot:
+            snapshot = self._annotate_item_classes(snapshot)
         stage = next((s for s in config.get("stages", []) if s["id"] == stage_id), None)
         if stage is None:
             raise ValueError(f"未找到阶段: {stage_id}")

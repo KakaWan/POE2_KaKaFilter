@@ -75,6 +75,14 @@
   let currentItems = [];
   let highlightIdx = -1;
   let syncScheduled = false;
+  let isSyncing = false;
+  let lazyProvider = null;
+  const dirtySelects = new Set();
+  const dirtyRoots = new Set();
+
+  function setLazyProvider(fn) {
+    lazyProvider = typeof fn === "function" ? fn : null;
+  }
 
   function getPlaceholderText() {
     const lang = document.documentElement.lang === "en" ? "en" : "zh";
@@ -259,6 +267,16 @@
     activeTrigger = trigger;
     trigger.classList.add("open");
 
+    if (lazyProvider && selectEl.dataset.lazyOptions && !selectEl.dataset.lazyHydrated) {
+      isSyncing = true;
+      try {
+        lazyProvider(selectEl);
+        selectEl.dataset.lazyHydrated = "1";
+      } finally {
+        isSyncing = false;
+      }
+    }
+
     searchInput.placeholder = getPlaceholderText();
     searchInput.value = "";
     portal.classList.remove("hidden");
@@ -297,91 +315,170 @@
 
   function syncOne(selectEl) {
     if (!selectEl || selectEl.tagName !== "SELECT") return;
-    selectEl.classList.add("kk-select-native");
-
-    let trigger = selectEl._kkTrigger;
-    if (!trigger || trigger.previousSibling !== selectEl) {
-      // Remove orphaned trigger if DOM was re-created
-      if (selectEl.nextElementSibling && selectEl.nextElementSibling.classList.contains("kk-select-trigger")) {
-        trigger = selectEl.nextElementSibling;
-      } else {
-        trigger = document.createElement("button");
-        trigger.type = "button";
-        trigger.className = "kk-select-trigger";
-        trigger.innerHTML = `<span class="kk-select-label"></span><span class="kk-select-caret" aria-hidden="true"></span>`;
-        selectEl.insertAdjacentElement("afterend", trigger);
-        trigger.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          open(selectEl, trigger);
-        });
-        trigger.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
-            e.preventDefault();
-            open(selectEl, trigger);
-          }
-        });
+    if (selectEl.dataset && selectEl.dataset.nativeSelect) return;
+    const prevSyncing = isSyncing;
+    isSyncing = true;
+    try {
+      if (!selectEl.classList.contains("kk-select-native")) {
+        selectEl.classList.add("kk-select-native");
       }
-      selectEl._kkTrigger = trigger;
+
+      let trigger = selectEl._kkTrigger;
+      if (!trigger || trigger.previousSibling !== selectEl) {
+        if (selectEl.nextElementSibling && selectEl.nextElementSibling.classList.contains("kk-select-trigger")) {
+          trigger = selectEl.nextElementSibling;
+        } else {
+          trigger = document.createElement("button");
+          trigger.type = "button";
+          trigger.className = "kk-select-trigger";
+          trigger.innerHTML = `<span class="kk-select-label"></span><span class="kk-select-caret" aria-hidden="true"></span>`;
+          selectEl.insertAdjacentElement("afterend", trigger);
+          trigger.addEventListener("click", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            open(selectEl, trigger);
+          });
+          trigger.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
+              e.preventDefault();
+              open(selectEl, trigger);
+            }
+          });
+        }
+        selectEl._kkTrigger = trigger;
+      }
+
+      // Mirror semantic & sizing classes/inline styles from backing <select>
+      const isCell = selectEl.classList.contains("select-cell");
+      trigger.classList.toggle("kk-select-cell", isCell);
+      trigger.classList.toggle("mode-auto", selectEl.classList.contains("mode-auto"));
+      trigger.classList.toggle("mode-stage-select", selectEl.classList.contains("mode-stage-select"));
+      trigger.classList.toggle("mode-fixed-show", selectEl.classList.contains("mode-fixed-show"));
+      trigger.classList.toggle("mode-fixed-hide", selectEl.classList.contains("mode-fixed-hide"));
+      trigger.classList.toggle("sound-custom-override", selectEl.classList.contains("sound-custom-override"));
+      trigger.classList.toggle("sound-muted-override", selectEl.classList.contains("sound-muted-override"));
+      const dis = Boolean(selectEl.disabled);
+      if (trigger.disabled !== dis) trigger.disabled = dis;
+
+      const st = selectEl.style;
+      if (trigger.style.width !== (st.width || "")) trigger.style.width = st.width || "";
+      if (trigger.style.minWidth !== (st.minWidth || "")) trigger.style.minWidth = st.minWidth || "";
+      if (trigger.style.maxWidth !== (st.maxWidth || "")) trigger.style.maxWidth = st.maxWidth || "";
+      if (trigger.style.flex !== (st.flex || "")) trigger.style.flex = st.flex || "";
+      if (trigger.style.height !== (st.height || "")) trigger.style.height = st.height || "";
+
+      const selectedOpt = selectEl.selectedOptions && selectEl.selectedOptions[0];
+      const labelText =
+        (selectedOpt ? selectedOpt.textContent : selectEl.options[0] ? selectEl.options[0].textContent : "") || "";
+      const lblSpan = trigger.firstElementChild;
+      if (lblSpan && lblSpan.textContent !== labelText) lblSpan.textContent = labelText;
+      const nextTitle = selectEl.title || labelText || "";
+      if (trigger.title !== nextTitle) trigger.title = nextTitle;
+    } finally {
+      isSyncing = prevSyncing;
     }
-
-    // Mirror semantic & sizing classes/inline styles from backing <select>
-    const isCell = selectEl.classList.contains("select-cell");
-    trigger.classList.toggle("kk-select-cell", isCell);
-    trigger.classList.toggle("mode-auto", selectEl.classList.contains("mode-auto"));
-    trigger.classList.toggle("mode-fixed-show", selectEl.classList.contains("mode-fixed-show"));
-    trigger.classList.toggle("mode-fixed-hide", selectEl.classList.contains("mode-fixed-hide"));
-    trigger.disabled = Boolean(selectEl.disabled);
-
-    const st = selectEl.style;
-    trigger.style.width = st.width || "";
-    trigger.style.minWidth = st.minWidth || "";
-    trigger.style.maxWidth = st.maxWidth || "";
-    trigger.style.flex = st.flex || "";
-    trigger.style.height = st.height || "";
-
-    const selectedOpt = selectEl.selectedOptions && selectEl.selectedOptions[0];
-    const labelText = selectedOpt ? selectedOpt.textContent : selectEl.options[0] ? selectEl.options[0].textContent : "";
-    const lblSpan = trigger.querySelector(".kk-select-label");
-    if (lblSpan) lblSpan.textContent = labelText || "";
-    trigger.title = selectEl.title || labelText || "";
   }
 
   function sync(root = document) {
     if (!root || !root.querySelectorAll) return;
-    const selects = root.querySelectorAll("select");
-    for (let i = 0; i < selects.length; i++) {
-      syncOne(selects[i]);
-    }
-    if (activeSelect && !document.contains(activeSelect)) {
-      close();
+    const prevSyncing = isSyncing;
+    isSyncing = true;
+    try {
+      const selects = root.querySelectorAll("select");
+      for (let i = 0; i < selects.length; i++) {
+        syncOne(selects[i]);
+      }
+      if (activeSelect && !document.contains(activeSelect)) {
+        close();
+      }
+    } finally {
+      isSyncing = prevSyncing;
     }
   }
 
-  function scheduleSync() {
+  function syncNodes(nodes) {
+    if (!nodes || !nodes.length) return;
+    const prevSyncing = isSyncing;
+    isSyncing = true;
+    try {
+      for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
+        if (!node || node.nodeType !== 1) continue;
+        if (node.tagName === "SELECT") {
+          syncOne(node);
+        } else if (node.querySelectorAll) {
+          const selects = node.querySelectorAll("select");
+          for (let j = 0; j < selects.length; j++) {
+            syncOne(selects[j]);
+          }
+        }
+      }
+    } finally {
+      isSyncing = prevSyncing;
+    }
+  }
+
+  function flushDirtySync() {
+    syncScheduled = false;
+    const prevSyncing = isSyncing;
+    isSyncing = true;
+    try {
+      dirtySelects.forEach((sel) => {
+        if (document.contains(sel)) syncOne(sel);
+      });
+      dirtyRoots.forEach((root) => {
+        if (!document.contains(root)) return;
+        const selects = root.querySelectorAll("select");
+        for (let i = 0; i < selects.length; i++) {
+          syncOne(selects[i]);
+        }
+      });
+      dirtySelects.clear();
+      dirtyRoots.clear();
+      if (activeSelect && !document.contains(activeSelect)) {
+        close();
+      }
+    } finally {
+      isSyncing = prevSyncing;
+    }
+  }
+
+  function scheduleDirtySync() {
     if (syncScheduled) return;
     syncScheduled = true;
-    requestAnimationFrame(() => {
-      syncScheduled = false;
-      sync(document);
-    });
+    requestAnimationFrame(flushDirtySync);
   }
 
-  // Keep every dynamically inserted/updated <select> automatically synced
+  // Targeted observer: ONLY sync added subtrees containing <select> or attribute changes on <select> itself
   function startObserver() {
     if (typeof MutationObserver === "undefined" || !document.body) return;
     const obs = new MutationObserver((mutations) => {
+      if (isSyncing) return;
+      let hasWork = false;
       for (let i = 0; i < mutations.length; i++) {
         const m = mutations[i];
         if (portal && portal.contains(m.target)) continue;
-        if (
-          m.type === "childList" ||
-          (m.type === "attributes" && m.target && m.target.tagName === "SELECT")
-        ) {
-          scheduleSync();
-          return;
+        if (m.type === "attributes") {
+          if (m.target && m.target.tagName === "SELECT") {
+            dirtySelects.add(m.target);
+            hasWork = true;
+          }
+        } else if (m.type === "childList" && m.addedNodes && m.addedNodes.length) {
+          for (let j = 0; j < m.addedNodes.length; j++) {
+            const n = m.addedNodes[j];
+            if (n.nodeType !== 1) continue;
+            if (n.classList && n.classList.contains("kk-select-trigger")) continue;
+            if (n.tagName === "SELECT") {
+              dirtySelects.add(n);
+              hasWork = true;
+            } else if (n.querySelector && n.querySelector("select")) {
+              dirtyRoots.add(n);
+              hasWork = true;
+            }
+          }
         }
       }
+      if (hasWork) scheduleDirtySync();
     });
     obs.observe(document.body, {
       childList: true,
@@ -396,5 +493,5 @@
     startObserver();
   });
 
-  window.KaKaSelect = { sync, syncOne, close, matchScore: scoreOptionMatch, getPinyinInitials };
+  window.KaKaSelect = { sync, syncOne, syncNodes, setLazyProvider, close, matchScore: scoreOptionMatch, getPinyinInitials };
 })();

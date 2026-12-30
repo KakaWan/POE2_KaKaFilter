@@ -135,6 +135,7 @@
     soundFiles: [],
     categoryDefaultSounds: {},
     valueTieredVoiceCategories: new Set(),
+    knownItemSounds: {},
     detectedDirs: [],
     resolvedOutputDir: "",
     baseItemsCatalog: { classes: [], items: [] },
@@ -149,11 +150,21 @@
     minimapTarget: null,
     minimapDraft: { size: "", color: "", shape: "" },
     selectedMarket: new Set(),
+    bulkMarketStages: new Set(["campaign", "endgame", "late", "speed"]),
+    marketCutoffSidebarCollapsed: false,
+    marketStageDetail: null,
     selectedTablets: new Set(),
     selectedRules: new Set(),
+    selectedStages: new Set(),
     visibleMarketIds: [],
     visibleTabletIds: [],
     visibleRuleIds: [],
+    expandedGroups: { market: new Set(), tablets: new Set(), rules: new Set() },
+    expandedGroupsInited: { market: false, tablets: false, rules: false },
+    groupItemsMap: { market: new Map(), tablets: new Map(), rules: new Map() },
+    groupBuckets: { market: new Map(), tablets: new Map(), rules: new Map() },
+    groupHasFilter: { market: false, tablets: false, rules: false },
+    soundIndexCache: { filesRef: null, exactSet: null, stemBest: null, subEntries: null },
     lastCheckedIdx: { market: null, tablets: null, rules: null },
     confirmCallback: null,
     cooldownTimer: null,
@@ -279,9 +290,8 @@
     applyReadOnlyLock();
   }
 
-  function applyReadOnlyLock() {
+  function applyReadOnlyLock(scopeRoot = document) {
     if (!state.serverStopped) {
-      if (window.KaKaSelect) window.KaKaSelect.sync(document);
       return;
     }
     // Disable all editing, mutation, and server-dependent controls while keeping
@@ -300,12 +310,19 @@
       "#btnResetTiers",
       "#outputDirInput",
       "#chkSettingsReplaceSounds",
+      "[data-mcb-stage-val]",
+      "[data-mcb-stage-unit]",
+      "[data-market-reset-auto]",
+      "#btnBulkMarketStageShow",
+      "#btnBulkMarketStageHide",
+      "#btnBulkMarketResetAuto",
       "[data-item-mode]",
+      "[data-item-floor-tier]",
       "[data-item-tier]",
+      "[data-market-stage]",
+      "[data-market-restore]",
       "[data-market-sound]",
       "[data-market-minimap]",
-      "[data-promote-item]",
-      "[data-ack-new]",
       "[data-tablet-mode]",
       "[data-tablet-tier]",
       "[data-rule-field]",
@@ -326,8 +343,11 @@
       "[data-tier-del]",
       "[data-play-sound]",
       "[data-quick-dir]",
+      "#chkAllStages",
+      "[data-stage-bulk-chk]",
       "[data-stage-check]",
       "[data-stage-field]",
+      "[data-stage-clone]",
       "[data-stage-del]",
       "[data-preview-stage]",
       ".bulk-chk",
@@ -335,10 +355,10 @@
       ".bulk-bar input",
       ".bulk-bar button",
     ];
-    document.querySelectorAll(selectors.join(",")).forEach((el) => {
+    scopeRoot.querySelectorAll(selectors.join(",")).forEach((el) => {
       el.disabled = true;
     });
-    if (window.KaKaSelect) window.KaKaSelect.sync(document);
+    if (window.KaKaSelect) window.KaKaSelect.sync(scopeRoot);
   }
 
   /* ---- Color Helpers ---- */
@@ -521,43 +541,13 @@
     return cleaned.includes("/") ? cleaned.slice(cleaned.lastIndexOf("/") + 1).trim() : cleaned;
   }
 
-  function matchExactSoundByStem(targetName) {
-    const cleaned = normalizeSoundName(targetName);
+  function getSoundIndex() {
     const files = state.soundFiles || [];
-    if (!cleaned || !files.length) return "";
-    if (files.includes(cleaned)) return cleaned;
-    const dot = cleaned.lastIndexOf(".");
-    const stem = (dot > 0 ? cleaned.slice(0, dot) : cleaned).toLowerCase();
-    if (!stem) return "";
-    const candidates = {};
-    for (const avail of files) {
-      const aDot = avail.lastIndexOf(".");
-      if (aDot <= 0) continue;
-      const aStem = avail.slice(0, aDot).toLowerCase();
-      const aExt = avail.slice(aDot).toLowerCase();
-      if (aStem === stem) candidates[aExt] = avail;
+    const cache = state.soundIndexCache;
+    if (cache.filesRef === files && cache.stemBest) {
+      return cache;
     }
-    for (const ext of AUDIO_EXT_ORDER) {
-      if (candidates[ext]) return candidates[ext];
-    }
-    const vals = Object.values(candidates).sort();
-    return vals[0] || "";
-  }
-
-  function matchSoundForItemName(itemName, allowSubstring = false) {
-    const name = String(itemName || "").trim();
-    const files = state.soundFiles || [];
-    if (!name || !files.length) return "";
-    const exact = matchExactSoundByStem(name);
-    if (exact) return exact;
-    const stripped = name.replace(ITEM_LEVEL_SUFFIX_RE, "").trim();
-    if (stripped && stripped !== name) {
-      const exactStripped = matchExactSoundByStem(stripped);
-      if (exactStripped) return exactStripped;
-    }
-    if (!allowSubstring) return "";
-
-    const nameLower = name.toLowerCase();
+    const exactSet = new Set(files);
     const stemBest = new Map();
     const sortedFiles = [...files].sort();
     for (const ext of AUDIO_EXT_ORDER) {
@@ -577,21 +567,55 @@
         if (!stemBest.has(st)) stemBest.set(st, avail);
       }
     }
-    let bestStem = "";
-    let bestFile = "";
+    const subEntries = [];
     for (const [stemLower, fname] of stemBest.entries()) {
       const origStem = fname.slice(0, fname.lastIndexOf("."));
       if (origStem.length < 3 || GENERIC_TIER_SOUND_STEMS.has(origStem)) continue;
-      if (nameLower.includes(stemLower) && origStem.length > bestStem.length) {
-        bestStem = origStem;
-        bestFile = fname;
+      subEntries.push({ stemLower, origLen: origStem.length, fname });
+    }
+    subEntries.sort((a, b) => b.origLen - a.origLen);
+    cache.filesRef = files;
+    cache.exactSet = exactSet;
+    cache.stemBest = stemBest;
+    cache.subEntries = subEntries;
+    return cache;
+  }
+
+  function matchExactSoundByStem(targetName) {
+    const cleaned = normalizeSoundName(targetName);
+    if (!cleaned) return "";
+    const idx = getSoundIndex();
+    if (!idx.exactSet.size) return "";
+    if (idx.exactSet.has(cleaned)) return cleaned;
+    const dot = cleaned.lastIndexOf(".");
+    const stem = (dot > 0 ? cleaned.slice(0, dot) : cleaned).toLowerCase();
+    return stem ? idx.stemBest.get(stem) || "" : "";
+  }
+
+  function matchSoundForItemName(itemName, allowSubstring = false) {
+    const name = String(itemName || "").trim();
+    const idx = getSoundIndex();
+    if (!name || !idx.exactSet.size) return "";
+    const exact = matchExactSoundByStem(name);
+    if (exact) return exact;
+    const stripped = name.replace(ITEM_LEVEL_SUFFIX_RE, "").trim();
+    if (stripped && stripped !== name) {
+      const exactStripped = matchExactSoundByStem(stripped);
+      if (exactStripped) return exactStripped;
+    }
+    if (!allowSubstring) return "";
+    const nameLower = name.toLowerCase();
+    const entries = idx.subEntries;
+    for (let i = 0; i < entries.length; i++) {
+      if (nameLower.includes(entries[i].stemLower)) {
+        return entries[i].fname;
       }
     }
-    return bestFile;
+    return "";
   }
 
   function buildBaseSoundMap() {
-    const soundMap = {};
+    const soundMap = { ...(state.knownItemSounds || {}) };
     for (const r of (state.config && state.config.rules) || []) {
       const sf = normalizeSoundName(r.sound_file || "");
       if (!sf) continue;
@@ -608,12 +632,25 @@
   }
 
   function resolveEffectiveMarketTier(item, ov, sortedTiers) {
-    const autoTier = resolveItemTier(item);
+    const autoTier = resolveItemTier(item) || sortedTiers[sortedTiers.length - 1] || null;
+    if (ov && ov.mode === "stage_select") {
+      const floorTid = ov.min_tier_id || ov.tier_id || "";
+      if (floorTid) {
+        const floorTier = sortedTiers.find((tr) => tr.id === floorTid);
+        if (floorTier && autoTier) {
+          const autoIdx = sortedTiers.findIndex((tr) => tr.id === autoTier.id);
+          const floorIdx = sortedTiers.findIndex((tr) => tr.id === floorTier.id);
+          return floorIdx >= 0 && (autoIdx < 0 || floorIdx < autoIdx) ? floorTier : autoTier;
+        }
+        if (floorTier) return floorTier;
+      }
+      return autoTier;
+    }
     if (ov && (ov.mode === "fixed_show" || ov.mode === "pin_tier") && ov.tier_id) {
       const pinned = sortedTiers.find((tr) => tr.id === ov.tier_id);
       if (pinned) return pinned;
     }
-    return autoTier || sortedTiers[sortedTiers.length - 1] || null;
+    return autoTier;
   }
 
   function buildBaseSoundPatterns() {
@@ -790,7 +827,8 @@
   function hasAnyMarketOverride(ov) {
     if (!ov) return false;
     const mode = String(ov.mode || "auto");
-    if (mode !== "auto") return true;
+    if (mode === "fixed_hide" || mode === "fixed_show" || mode === "pin_tier" || mode === "stage_select") return true;
+    if (ov.min_tier_id || ov.tier_id) return true;
     const sm = String(ov.sound_mode || "auto").toLowerCase();
     if (sm === "none" || (sm === "custom" && ov.sound_file)) return true;
     if (ov.minimap_override) return true;
@@ -829,6 +867,52 @@
       opts.push(`<option value="${escapeHtml(f)}" ${f === selectedFile ? "selected" : ""}>${escapeHtml(f)}</option>`);
     });
     return opts.join("");
+  }
+
+  function buildLazyOptionHtml(value, label) {
+    return `<option value="${escapeHtml(value)}" selected>${escapeHtml(label)}</option>`;
+  }
+
+  function hydrateLazySelectOptions(selectEl) {
+    const kind = selectEl && selectEl.dataset && selectEl.dataset.lazyOptions;
+    if (!kind) return;
+    const curVal = selectEl.value;
+    if (kind === "market-sound") {
+      const autoFile = selectEl.dataset.autoSound || "";
+      selectEl.innerHTML = buildMarketSoundOptionsHtml(curVal, autoFile);
+      selectEl.value = curVal;
+    } else if (kind === "rule-sound") {
+      selectEl.innerHTML = buildSoundOptionsHtml(curVal);
+      if (curVal && !state.soundFiles.includes(curVal)) {
+        selectEl.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(curVal)}" selected>${escapeHtml(curVal)}</option>`);
+      }
+      selectEl.value = curVal;
+    } else if (kind === "play-effect") {
+      const effects = (state.dropdowns && state.dropdowns.play_effects) || [""];
+      selectEl.innerHTML = effects
+        .map((p) => `<option value="${escapeHtml(p)}" ${curVal === p ? "selected" : ""}>${escapeHtml(formatPlayEffectLabel(p))}</option>`)
+        .join("");
+      selectEl.value = curVal;
+    } else if (kind === "rule-preset") {
+      const presetsDict = t("presets") || {};
+      selectEl.innerHTML =
+        `<option value="">${escapeHtml(t("lblCustomStyle"))}</option>` +
+        Object.keys(THEME_PRESETS)
+          .map((k) => `<option value="${k}" ${curVal === k ? "selected" : ""}>${escapeHtml(presetsDict[k] || k)}</option>`)
+          .join("");
+      selectEl.value = curVal;
+    }
+  }
+
+  function syncTableStickyHeaderHeight() {
+    document.querySelectorAll(".table-scrollbox").forEach((box) => {
+      const thead = box.querySelector("table.data-table > thead");
+      if (!thead) return;
+      const h = Math.round(thead.getBoundingClientRect().height);
+      if (h > 0) {
+        box.style.setProperty("--thead-h", `${h}px`);
+      }
+    });
   }
 
   function formatMinimapSizeLabel(val) {
@@ -923,6 +1007,9 @@
   }
 
   function formatItemPricePair(item, unit) {
+    if (item.price_e == null && item.price_c == null && item.price_d == null) {
+      return { primary: t("statusNoData"), secondary: "" };
+    }
     const fmtE = item.price_e != null ? `${Number(item.price_e).toFixed(item.price_e >= 10 ? 1 : 2)} E` : "-";
     const fmtC = item.price_c != null ? `${Number(item.price_c).toFixed(item.price_c >= 10 ? 1 : 2)} C` : "-";
     const fmtD = item.price_d != null ? `${Number(item.price_d).toFixed(item.price_d >= 1 ? 2 : 4)} D` : "-";
@@ -1043,29 +1130,6 @@
     $("countRules").textContent = String((state.config.rules || []).length);
     $("tiersCountMeta").textContent = t("tiersCountFmt", { n: (state.config.price_tiers || []).length });
 
-    // Discovery quick-filter badge for genuinely new / template-uncovered items
-    const disc = (state.prices && state.prices.discovery) || {};
-    const itemsArr = (state.prices && state.prices.items) || [];
-    const newDeltaTotal = Number(disc.new_market_count || 0) + Number(disc.new_tablet_count || 0);
-    const anyNewCount = itemsArr.filter((it) => it.is_new || it.is_template_new).length + Number(disc.new_tablet_count || 0);
-    const badgeParts = [];
-    if (anyNewCount > 0) {
-      badgeParts.push(
-        `<button type="button" class="disc-pill disc-pill-new" data-disc-filter="new" title="${escapeHtml(
-          t("tipDiscoveryNew")
-        )}">${escapeHtml(t("discoveryNewFmt", { n: anyNewCount }))}</button>`
-      );
-    }
-    if (newDeltaTotal > 0) {
-      badgeParts.push(
-        `<button type="button" class="disc-pill" style="border-color:var(--border);color:var(--text-muted);" data-ack-new="1" title="${escapeHtml(
-          t("tipAckNew")
-        )}">${escapeHtml(t("btnAckNew"))}</button>`
-      );
-    }
-    const discEl = $("discoveryBadges");
-    if (discEl) discEl.innerHTML = badgeParts.join("");
-
     updateCooldownButton();
   }
 
@@ -1124,6 +1188,7 @@
       <option value="">${escapeHtml(t("allSources"))}</option>
       <option value="poecurrency_cn">${escapeHtml(t("srcCnMain"))}</option>
       <option value="intl_ninja">${escapeHtml(t("srcIntlFallback"))}</option>
+      <option value="trade2_cn_static">${escapeHtml(t("srcTrade2Catalog"))}</option>
     `;
     if (curSrc) srcSel.value = curSrc;
 
@@ -1148,10 +1213,257 @@
     const curOv = ovSel.value;
     ovSel.innerHTML = `
       <option value="">${escapeHtml(t("allOverrides"))}</option>
-      <option value="new">${escapeHtml(t("onlyNew"))}</option>
-      <option value="pinned">${escapeHtml(t("onlyPinned"))}</option>
+      <option value="auto_cutoff">${escapeHtml(t("onlyAutoCutoff"))}</option>
+      <option value="manual_stage">${escapeHtml(t("onlyManualStage"))}</option>
+      <option value="has_hidden">${escapeHtml(t("onlyHasHidden"))}</option>
+      <option value="all_shown">${escapeHtml(t("onlyAllShown"))}</option>
+      <option value="has_floor">${escapeHtml(t("onlyHasFloor"))}</option>
+      <option value="custom_media">${escapeHtml(t("onlyCustomMedia"))}</option>
     `;
     if (curOv) ovSel.value = curOv;
+  }
+
+  function buildShortUnitOptionsHtml(selectedUnit) {
+    const cur = String(selectedUnit || "e").toLowerCase();
+    const avail = getAvailableUnits();
+    const labels = { e: "E", c: "C", d: "D" };
+    return avail
+      .map((u) => `<option value="${u}" ${u === cur ? "selected" : ""}>${labels[u] || u.toUpperCase()}</option>`)
+      .join("");
+  }
+
+  function isStrictPriceStage(stageObj) {
+    return Boolean(stageObj && (stageObj.strict_price_currency || stageObj.id === "price_only"));
+  }
+
+  function getStageEffectiveCutoff(stageObj) {
+    const rawDefVal = Math.max(0, Number((stageObj && stageObj.min_price) || 0));
+    const active = Boolean(stageObj && stageObj.hide_below_min !== false && rawDefVal > 0);
+    const minPrice = active ? rawDefVal : 0;
+    const unit = String((stageObj && stageObj.min_price_unit) || "e").toLowerCase();
+    const cutoffE = minPrice > 0 ? toExalted(minPrice, unit) : 0;
+    return {
+      minPrice,
+      unit,
+      cutoffE,
+      label: minPrice > 0 ? `${minPrice}${unit.toUpperCase()}` : t("cutoffShowAllTag"),
+    };
+  }
+
+  function renderMarketStageDetailBar(showCountsOpt, hideCountsOpt) {
+    const bar = $("marketStageDetailBar");
+    if (!bar) return;
+    const det = state.marketStageDetail;
+    const stagesArr = getConfiguredStages();
+    const st = det ? stagesArr.find((s) => s.id === det.stageId) : null;
+    if (!det || !st) {
+      if (state.marketStageDetail) state.marketStageDetail = null;
+      bar.classList.add("hidden");
+      return;
+    }
+    const items = (state.prices && state.prices.items) || [];
+    let showN = showCountsOpt ? showCountsOpt[st.id] : null;
+    let hideN = hideCountsOpt ? hideCountsOpt[st.id] : null;
+    if (showN == null || hideN == null) {
+      showN = 0;
+      hideN = 0;
+      items.forEach((it) => {
+        const stInfo = getMarketItemStageState(it, stagesArr);
+        if (stInfo.stages[st.id]) showN++;
+        else hideN++;
+      });
+    }
+    const eff = getStageEffectiveCutoff(st);
+    const isStrict = isStrictPriceStage(st);
+    const stageFullName = `${st.order}. ${getStageDisplayName(st)}`;
+    $("sdbStageTitle").textContent = t("sdbTitleFmt", { stage: stageFullName });
+    $("sdbStageMeta").textContent = eff.minPrice > 0 ? t("sdbMetaCutoffFmt", { val: eff.label }) : t("sdbMetaAllText");
+    const strictEl = $("sdbStrictTag");
+    if (strictEl) strictEl.classList.toggle("hidden", !isStrict);
+    $("sdbTabHidden").textContent = t("sdbTabHiddenFmt", { n: hideN });
+    $("sdbTabShown").textContent = t("sdbTabShownFmt", { n: showN });
+    $("sdbTabAll").textContent = t("sdbTabAllFmt", { n: showN + hideN });
+    bar.querySelectorAll("[data-sdb-view]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.sdbView === det.view);
+    });
+    bar.classList.remove("hidden");
+  }
+
+  function renderMarketCutoffSidebar() {
+    const sidebar = $("marketCutoffSidebar");
+    const toggleBtn = $("btnToggleCutoffSidebar");
+    if (sidebar) sidebar.classList.toggle("hidden", Boolean(state.marketCutoffSidebarCollapsed));
+    if (toggleBtn) {
+      toggleBtn.textContent = state.marketCutoffSidebarCollapsed ? t("btnShowCutoffSidebar") : t("btnHideCutoffSidebar");
+    }
+    const listEl = $("marketCutoffStageList");
+    if (!listEl) return;
+
+    const stagesArr = getConfiguredStages();
+    const items = (state.prices && state.prices.items) || [];
+    const unitDisabled = Boolean(state.serverStopped || getAvailableUnits().length <= 1);
+
+    // Precompute live Show/Hide stats per stage in one pass
+    const showCounts = {};
+    const hideCounts = {};
+    stagesArr.forEach((s) => {
+      showCounts[s.id] = 0;
+      hideCounts[s.id] = 0;
+    });
+    items.forEach((it) => {
+      const stInfo = getMarketItemStageState(it, stagesArr);
+      stagesArr.forEach((s) => {
+        if (stInfo.stages[s.id]) showCounts[s.id]++;
+        else hideCounts[s.id]++;
+      });
+    });
+
+    const activeDetailSid = state.marketStageDetail ? state.marketStageDetail.stageId : null;
+    const hideSuffix = t("cutoffHideSuffix");
+    listEl.innerHTML = stagesArr
+      .map((s) => {
+        const nm = `${s.order}. ${getStageDisplayName(s)}`;
+        const eff = getStageEffectiveCutoff(s);
+        const isAllShow = eff.minPrice <= 0;
+        const isStrict = isStrictPriceStage(s);
+        const isDetailAct = activeDetailSid === s.id;
+        const statusLabel = isAllShow
+          ? t("cutoffStatusAll")
+          : t("cutoffStatusFilterFmt", { val: `${eff.minPrice}${eff.unit.toUpperCase()}` });
+        return `
+        <div class="mcb-stage-card ${isAllShow ? "is-all-show" : ""} ${isStrict ? "is-strict-price" : ""} ${
+          isDetailAct ? "is-detail-active" : ""
+        }" data-mcb-stage-card="${escapeHtml(s.id)}">
+          <div class="mcb-card-top">
+            <span class="mcb-card-name-wrap">
+              <span class="mcb-card-name">${escapeHtml(nm)}</span>
+              ${isStrict ? `<span class="mcb-strict-badge">${escapeHtml(t("mcbStrictBadge"))}</span>` : ""}
+            </span>
+            <span class="mcb-card-status">${escapeHtml(statusLabel)}</span>
+          </div>
+          <div class="mcb-card-input-row">
+            <span>${escapeHtml(t("cutoffBelowPrefix"))}</span>
+            <input class="input mcb-num" type="number" step="0.1" min="0" data-mcb-stage-val="${escapeHtml(s.id)}" value="${eff.minPrice}" ${
+          state.serverStopped ? "disabled" : ""
+        } />
+            <select class="select mcb-unit" data-native-select="1" data-mcb-stage-unit="${escapeHtml(s.id)}" ${
+          unitDisabled ? "disabled" : ""
+        }>${buildShortUnitOptionsHtml(eff.unit)}</select>
+            <span>${escapeHtml(isAllShow ? t("cutoffShowAllTag") : hideSuffix)}</span>
+          </div>
+          <div class="mcb-card-stats">
+            <span>${escapeHtml(t("cutoffStageStatsFmt", { showN: showCounts[s.id] || 0, hideN: hideCounts[s.id] || 0 }))}</span>
+            <button type="button" class="mcb-detail-btn ${isDetailAct ? "active" : ""}" data-mcb-stage-detail="${escapeHtml(
+          s.id
+        )}" title="${escapeHtml(t("tipStageDetailBtn"))}">${escapeHtml(
+          isDetailAct ? t("btnCloseDetailShort") : t("btnStageDetail")
+        )}</button>
+          </div>
+        </div>`;
+      })
+      .join("");
+    renderMarketStageDetailBar(showCounts, hideCounts);
+  }
+
+  function buildMarketStageCellInnerHtml(it, stInfo, activeStages, unit) {
+    const hasPrice = it && (it.price_e != null || it.price_d != null);
+    const priceLabel = it ? formatItemPricePair(it, unit).primary : "-";
+    const focusSid = state.marketStageDetail ? state.marketStageDetail.stageId : null;
+    const pillsHtml = activeStages
+      .map((st) => {
+        const sid = st.id;
+        const isOn = Boolean(stInfo.stages[sid]);
+        const stName = getStageDisplayName(st);
+        const actText = isOn ? t("actionShow") : t("actionHide");
+        const isStrict = isStrictPriceStage(st);
+        const isFocus = focusSid === sid;
+        let tipText = "";
+        if (isStrict) {
+          const eff = getStageEffectiveCutoff(st);
+          if (eff.cutoffE <= 0) {
+            tipText = t("marketStageStrictAllTipFmt", { stage: stName });
+          } else if (!hasPrice) {
+            tipText = t("marketStageStrictNoPriceTipFmt", { stage: stName });
+          } else if (isOn) {
+            tipText = t("marketStageStrictShowTipFmt", { stage: stName, price: priceLabel, cutoff: eff.label });
+          } else {
+            tipText = t("marketStageStrictHideTipFmt", { stage: stName, price: priceLabel, cutoff: eff.label });
+          }
+          return `<button type="button" class="stage-pill ${isOn ? "on" : "off"} strict-locked ${
+            isFocus ? "detail-focus" : ""
+          }" data-strict-stage="1" data-stage-id="${escapeHtml(sid)}" title="${escapeHtml(
+            tipText
+          )}" disabled>${escapeHtml(getStageShortLabel(st))}</button>`;
+        }
+        if (stInfo.isManual) {
+          tipText = t("marketStageManualTipFmt", { stage: stName, act: actText });
+        } else if (!hasPrice) {
+          tipText = t("marketStageLiveNoPriceTipFmt", { stage: stName });
+        } else {
+          const eff = getStageEffectiveCutoff(st);
+          if (eff.cutoffE <= 0) {
+            tipText = t("marketStageLiveAllTipFmt", { stage: stName });
+          } else if (isOn) {
+            tipText = t("marketStageLiveShowTipFmt", { stage: stName, price: priceLabel, cutoff: eff.label });
+          } else {
+            tipText = t("marketStageLiveHideTipFmt", { stage: stName, price: priceLabel, cutoff: eff.label });
+          }
+        }
+        return `<button type="button" class="stage-pill ${isOn ? "on" : "off"} ${
+          isFocus ? "detail-focus" : ""
+        }" data-market-stage="${escapeHtml(it.engname)}" data-stage-id="${escapeHtml(sid)}" title="${escapeHtml(
+          tipText
+        )}" ${state.serverStopped ? "disabled" : ""}>${escapeHtml(getStageShortLabel(st))}</button>`;
+      })
+      .join("");
+
+    const modeHtml = stInfo.isManual
+      ? `<span class="stage-mode-tag is-manual" title="${escapeHtml(t("tipStageModeManual"))}">${escapeHtml(
+          t("stageModeManualTag")
+        )}</span><button type="button" class="btn-reset-auto" data-market-reset-auto="${escapeHtml(
+          it.engname
+        )}" title="${escapeHtml(t("tipResetItemAuto"))}" ${state.serverStopped ? "disabled" : ""}>↺</button>`
+      : `<span class="stage-mode-tag is-auto" title="${escapeHtml(t("tipStageModeAuto"))}">${escapeHtml(
+          t("stageModeAutoTag")
+        )}</span>`;
+    return `<div class="stage-pills">${pillsHtml}</div>${modeHtml}`;
+  }
+
+  function refreshMarketRowStageCellInPlace(tr, it) {
+    if (!tr || !it) return;
+    const wrap = tr.querySelector(".stage-pills-wrap");
+    if (!wrap) return;
+    const activeStages = getConfiguredStages();
+    const unit = state.config.display_unit || "d";
+    const stInfo = getMarketItemStageState(it, activeStages);
+    wrap.innerHTML = buildMarketStageCellInnerHtml(it, stInfo, activeStages, unit);
+  }
+
+  function refreshAllExpandedMarketRowsInPlace() {
+    const tbody = $("marketTableBody");
+    if (!tbody) return;
+    const items = (state.prices && state.prices.items) || [];
+    const byEng = new Map(items.map((x) => [x.engname, x]));
+    tbody.querySelectorAll("tr[data-market-eng]").forEach((tr) => {
+      const it = byEng.get(tr.dataset.marketEng);
+      if (it) refreshMarketRowStageCellInPlace(tr, it);
+    });
+  }
+
+  function computeLiveAutoStagesMap(item) {
+    const stMap = {};
+    const allStages = getConfiguredStages();
+    const hasPrice = Boolean(item && (item.price_e != null || item.price_d != null));
+    const effE = hasPrice ? getItemPriceExalted(item) : 0;
+    allStages.forEach((s) => {
+      if (!hasPrice) {
+        stMap[s.id] = true;
+      } else {
+        const eff = getStageEffectiveCutoff(s);
+        stMap[s.id] = eff.cutoffE <= 0 || effE >= eff.cutoffE;
+      }
+    });
+    return stMap;
   }
 
   function hasDedicatedRuleForBaseType(engname) {
@@ -1163,18 +1475,275 @@
     );
   }
 
-  function renderMarketTable() {
-    const items = (state.prices && state.prices.items) || [];
-    const overrides = state.config.item_overrides || {};
+  const MARKET_CATEGORY_ORDER = [
+    "通货仓库",
+    "神庙通货",
+    "地图碎片",
+    "先驱徽记",
+    "征服者通货",
+    "精华",
+    "符文",
+    "灵核",
+    "雕像",
+    "预兆",
+    "液化情感",
+    "催化剂",
+    "孕育赠礼",
+    "深渊通货",
+    "血脉辅助宝石",
+    "合金通货",
+    "星辉矿石",
+    "溶剂",
+    "秘术溶剂",
+    "凝视",
+    "圣典",
+    "渡鸦之触",
+    "技能宝石",
+  ];
+
+  function getItemPriceExalted(it) {
+    if (!it) return 0;
+    if (it.price_e != null) return Number(it.price_e) || 0;
+    if (it.price_d != null) return toExalted(it.price_d, "d");
+    if (it.price_c != null) return toExalted(it.price_c, "c");
+    return 0;
+  }
+
+  function getMarketItemStageState(itOrEng, activeStages) {
+    const isObj = Boolean(itOrEng && typeof itOrEng === "object");
+    const eng = isObj ? itOrEng.engname : String(itOrEng || "");
+    const item = isObj
+      ? itOrEng
+      : ((state.prices && state.prices.items) || []).find((x) => x.engname === eng) || null;
+    const ov = ((state.config && state.config.item_overrides) || {})[eng] || null;
+    const mode = ov ? String(ov.mode || "auto") : "auto";
+    const isFixedHide = mode === "fixed_hide";
+    const isFixedShow = mode === "fixed_show" || mode === "pin_tier";
+    const isManualStage = mode === "stage_select" && Boolean(ov && ov.stages);
+    const isManual = isFixedHide || isFixedShow || isManualStage;
+    const hasPrice = Boolean(item && (item.price_e != null || item.price_d != null));
+    const effE = hasPrice ? getItemPriceExalted(item) : 0;
+    const stages = {};
+    activeStages.forEach((s) => {
+      if (isStrictPriceStage(s)) {
+        const eff = getStageEffectiveCutoff(s);
+        stages[s.id] = eff.cutoffE <= 0 ? true : hasPrice && effE >= eff.cutoffE;
+      } else if (isFixedHide) {
+        stages[s.id] = false;
+      } else if (isFixedShow) {
+        stages[s.id] = true;
+      } else if (isManualStage && s.id in ov.stages) {
+        stages[s.id] = Boolean(ov.stages[s.id]);
+      } else if (!hasPrice) {
+        stages[s.id] = true;
+      } else {
+        const eff = getStageEffectiveCutoff(s);
+        stages[s.id] = eff.cutoffE <= 0 || effE >= eff.cutoffE;
+      }
+    });
+    const hasAnyHidden = activeStages.some((s) => !stages[s.id]);
+    const floorId = ov ? String(ov.min_tier_id || (ov.mode === "pin_tier" || ov.mode === "fixed_show" ? ov.tier_id || "" : "")) : "";
+    const hasCustomMedia = Boolean(
+      ov &&
+        (ov.minimap_override ||
+          String(ov.sound_mode || "auto").toLowerCase() === "none" ||
+          (String(ov.sound_mode || "auto").toLowerCase() === "custom" && ov.sound_file))
+    );
+    return { ov, stages, isFixedHide, isManual, hasAnyHidden, floorId, hasCustomMedia };
+  }
+
+  function updateGroupToggleButton(kind, btnId, groupKeys, forceExpanded) {
+    const btn = $(btnId);
+    if (!btn) return;
+    if (!groupKeys.length) {
+      btn.disabled = true;
+      btn.textContent = t("btnExpandAllGroups");
+      return;
+    }
+    btn.disabled = false;
+    const expSet = state.expandedGroups[kind];
+    const allOpen = forceExpanded || groupKeys.every((k) => expSet.has(k));
+    btn.textContent = allOpen ? t("btnCollapseAllGroups") : t("btnExpandAllGroups");
+    btn.dataset.allExpanded = allOpen ? "1" : "0";
+  }
+
+  function syncGroupHeaderCheckboxes(kind) {
+    const tbodyId = kind === "market" ? "marketTableBody" : kind === "tablets" ? "tabletsTableBody" : "rulesTableBody";
+    const tbody = $(tbodyId);
+    if (!tbody) return;
+    const m = _bulkMeta(kind);
+    const grpMap = state.groupItemsMap[kind];
+    tbody.querySelectorAll(`input[data-group-chk="${kind}"]`).forEach((cb) => {
+      const gk = cb.dataset.groupKey;
+      const ids = (grpMap && grpMap.get(gk)) || [];
+      if (!ids.length) {
+        cb.checked = false;
+        cb.indeterminate = false;
+        return;
+      }
+      let cnt = 0;
+      ids.forEach((id) => {
+        if (m.set.has(id)) cnt++;
+      });
+      cb.checked = cnt === ids.length;
+      cb.indeterminate = cnt > 0 && cnt < ids.length;
+      const badge = tbody.querySelector(`[data-group-sel-badge="${CSS.escape(gk)}"]`);
+      if (badge) {
+        badge.textContent = cnt > 0 ? t("groupSelectedFmt", { n: cnt }) : "";
+        badge.classList.toggle("hidden", cnt === 0);
+      }
+    });
+  }
+
+  function buildMarketRenderContext() {
     const unit = state.config.display_unit || "d";
     const sortedTiers = getSortedTiers();
+    const activeStages = getConfiguredStages();
+    const baseSoundMap = buildBaseSoundMap();
+    const baseSoundPatterns = buildBaseSoundPatterns();
+    const tierRank = new Map(sortedTiers.map((tr, i) => [tr.id, i]));
+    const sizeShortMap = t("minimapSizeShort") || { "": "-", "0": "L", "1": "M", "2": "S" };
+    return { unit, sortedTiers, activeStages, baseSoundMap, baseSoundPatterns, tierRank, sizeShortMap };
+  }
+
+  function renderMarketGroupRowsHtml(cat, list, startIdx, ctx) {
+    const { unit, sortedTiers, activeStages, baseSoundMap, baseSoundPatterns, tierRank, sizeShortMap } = ctx;
+    const rowsHtml = [];
+    let globalIdx = startIdx;
+    list.forEach((it) => {
+      const idx = globalIdx++;
+      const isSel = state.selectedMarket.has(it.engname);
+      const tier = resolveItemTier(it);
+      const stInfo = getMarketItemStageState(it, activeStages);
+      const ov = stInfo.ov || { mode: "auto" };
+      const effTier = resolveEffectiveMarketTier(it, ov, sortedTiers);
+      const { primary, secondary } = formatItemPricePair(it, unit);
+
+      const tierTag = tier
+        ? `<span class="poe-drop-mini" style="${renderDropStyle(tier, 0.3)}">${escapeHtml(
+            state.lang === "en" ? tier.name_en || tier.name_zh : tier.name_zh
+          )}</span>`
+        : `<span style="color:var(--text-muted);">-</span>`;
+
+      const soundInfo = resolveMarketEffectiveSound(it, effTier, ov, baseSoundMap, tierRank, baseSoundPatterns);
+      const soundCls = soundInfo.isCustom
+        ? soundInfo.isMuted
+          ? "sound-muted-override"
+          : "sound-custom-override"
+        : "";
+      const soundSelectedLabel =
+        soundInfo.selectValue === "__auto__"
+          ? soundInfo.autoFile
+            ? t("marketSoundAutoFmt", { name: soundInfo.autoFile })
+            : t("marketSoundAutoMute")
+          : soundInfo.selectValue === "__none__"
+          ? t("marketSoundMute")
+          : soundInfo.selectValue;
+
+      const mmInfo = resolveMarketEffectiveMinimap(effTier, ov, it.engname);
+      const hasMm = mmInfo.size !== "";
+      const mmSvg = renderMinimapIconSvg(mmInfo.shape || "Star", mmInfo.color || "Yellow", mmInfo.size, 15);
+      const mmShort = mmInfo.isCustom ? sizeShortMap[mmInfo.size] || "-" : t("marketMinimapInheritTag");
+      const mmTip = `${t("tipMarketMinimapBtn")} (${
+        mmInfo.isCustom
+          ? formatMinimapSummaryText(mmInfo.size, mmInfo.color, mmInfo.shape)
+          : `${t("marketMinimapInheritedStatus")} · ${formatMinimapSummaryText(mmInfo.size, mmInfo.color, mmInfo.shape)}`
+      })`;
+
+      const stageCellInnerHtml = buildMarketStageCellInnerHtml(it, stInfo, activeStages, unit);
+
+      let floorCellHtml = "";
+      if (stInfo.isFixedHide) {
+        floorCellHtml = `<div class="inline-pair"><span class="tag">${escapeHtml(
+          t("legacyFixedHideTag")
+        )}</span><button type="button" class="btn btn-sm" data-market-restore="${escapeHtml(
+          it.engname
+        )}">${escapeHtml(t("btnRestoreStageDirect"))}</button></div>`;
+      } else {
+        const curFloor = stInfo.floorId;
+        const floorOpts = [
+          `<option value="" ${!curFloor ? "selected" : ""}>${escapeHtml(t("marketFloorTierAuto"))}</option>`,
+          ...sortedTiers.map((tr) => {
+            const nm = state.lang === "en" ? tr.name_en || tr.name_zh : tr.name_zh;
+            const shortNm = nm.split(" ")[0];
+            return `<option value="${tr.id}" ${tr.id === curFloor ? "selected" : ""}>${escapeHtml(
+              t("marketFloorTierFmt", { name: shortNm })
+            )}</option>`;
+          }),
+        ].join("");
+        floorCellHtml = `<select class="select-cell market-floor-select ${
+          curFloor ? "mode-stage-select" : ""
+        }" data-item-floor-tier="${escapeHtml(it.engname)}" title="${escapeHtml(
+          t("tipMarketFloorTier")
+        )}">${floorOpts}</select>`;
+      }
+
+      const displayName = state.lang === "en" ? it.engname : it.item_name;
+      const clsHint = it.inferred_class ? ` · ${it.inferred_class}` : "";
+      const hoverName = `${state.lang === "en" ? it.item_name : it.engname}${clsHint}`;
+
+      rowsHtml.push(`
+      <tr class="${isSel ? "row-selected" : ""}" data-group-parent="${escapeHtml(cat)}" data-market-eng="${escapeHtml(it.engname)}">
+        <td class="col-chk"><input type="checkbox" class="bulk-chk" data-bulk-kind="market" data-bulk-id="${escapeHtml(
+          it.engname
+        )}" data-bulk-idx="${idx}" ${isSel ? "checked" : ""} /></td>
+        <td class="row-idx">${idx + 1}</td>
+        <td>
+          <div class="item-cell" title="${escapeHtml(hoverName)}">
+            ${it.icon ? `<img class="item-icon" src="${escapeHtml(it.icon)}" loading="lazy" alt="" />` : `<div class="item-icon"></div>`}
+            <div class="item-title">${escapeHtml(displayName)}</div>
+          </div>
+        </td>
+        <td>
+          <div class="price-main">${escapeHtml(primary)}</div>
+          <div class="price-sub">${escapeHtml(secondary)}</div>
+        </td>
+        <td>${tierTag}</td>
+        <td><div class="stage-pills-wrap">${stageCellInnerHtml}</div></td>
+        <td>
+          <div class="market-media-cell">
+            <button type="button" class="minimap-trigger-btn ${hasMm ? "has-icon" : ""} ${
+        mmInfo.isCustom ? "is-custom-override" : "is-inherited"
+      }" data-market-minimap="${escapeHtml(it.engname)}" title="${escapeHtml(mmTip)}">${mmSvg}<span>${escapeHtml(
+        mmShort
+      )}</span></button>
+            <select class="select-cell market-sound-select ${soundCls}" data-market-sound="${escapeHtml(
+        it.engname
+      )}" data-lazy-options="market-sound" data-auto-sound="${escapeHtml(
+        soundInfo.autoFile || ""
+      )}" title="${escapeHtml(t("tipMarketSoundSelect"))}">${buildLazyOptionHtml(
+        soundInfo.selectValue,
+        soundSelectedLabel
+      )}</select>
+            <button class="btn-play" type="button" data-play-sound="${escapeHtml(
+              soundInfo.effectiveFile || ""
+            )}" title="${escapeHtml(t("tipPlaySoundBtn"))}" ${soundInfo.effectiveFile ? "" : "disabled"}>${escapeHtml(
+        t("btnPlay")
+      )}</button>
+          </div>
+        </td>
+        <td>${floorCellHtml}</td>
+      </tr>`);
+    });
+    return rowsHtml.join("");
+  }
+
+  function renderMarketTable() {
+    renderMarketCutoffSidebar();
+    const items = (state.prices && state.prices.items) || [];
+    const ctx = buildMarketRenderContext();
+    const { unit, activeStages } = ctx;
 
     if (!items.length) {
       state.visibleMarketIds = [];
+      state.groupItemsMap.market = new Map();
+      state.groupBuckets.market = new Map();
+      state.groupHasFilter.market = false;
       $("marketTableBody").innerHTML = `<tr><td colspan="8" style="text-align:center;padding:42px;color:var(--text-muted);">${escapeHtml(
         t("noPriceYet")
       )}</td></tr>`;
       $("marketFilterMeta").textContent = "";
+      updateGroupToggleButton("market", "btnToggleMarketGroups", [], false);
       updateBulkBarUI("market");
       return;
     }
@@ -1184,149 +1753,134 @@
     const catF = $("marketCategoryFilter").value;
     const tierF = $("marketTierFilter").value;
     const ovF = $("marketOverrideFilter").value;
+    const det = state.marketStageDetail;
+    const hasDetailFilter = Boolean(det && activeStages.some((s) => s.id === det.stageId));
+    const hasActiveFilter = Boolean(q || srcF || catF || tierF || ovF || hasDetailFilter);
+    state.groupHasFilter.market = hasActiveFilter;
 
     const filtered = items.filter((it) => {
       if (srcF && (it.source || "poecurrency_cn") !== srcF) return false;
       if (catF && it.category !== catF) return false;
-      const ov = overrides[it.engname] || { mode: "auto" };
-      if (ovF === "pinned" && !hasAnyMarketOverride(ov)) return false;
-      if (ovF === "new" && !(it.is_new || it.is_template_new)) return false;
+      const stInfo = getMarketItemStageState(it, activeStages);
+      if (hasDetailFilter) {
+        const stShown = Boolean(stInfo.stages[det.stageId]);
+        if (det.view === "hidden" && stShown) return false;
+        if (det.view === "shown" && !stShown) return false;
+      }
+      if (ovF === "auto_cutoff" && stInfo.isManual) return false;
+      if (ovF === "manual_stage" && !stInfo.isManual) return false;
+      if (ovF === "has_hidden" && !stInfo.hasAnyHidden) return false;
+      if (ovF === "all_shown" && stInfo.hasAnyHidden) return false;
+      if (ovF === "has_floor" && !stInfo.floorId) return false;
+      if (ovF === "custom_media" && !stInfo.hasCustomMedia) return false;
       const matched = resolveItemTier(it);
       if (tierF && (!matched || matched.id !== tierF)) return false;
       if (q && !`${it.item_name} ${it.engname} ${it.category} ${it.inferred_class || ""}`.toLowerCase().includes(q)) return false;
       return true;
     });
 
+    // Group filtered items cleanly by category
+    const catBuckets = new Map();
+    filtered.forEach((it) => {
+      const cat = it.category || "未分类";
+      if (!catBuckets.has(cat)) catBuckets.set(cat, []);
+      catBuckets.get(cat).push(it);
+    });
+    const sortedCats = Array.from(catBuckets.keys()).sort((a, b) => {
+      const ia = MARKET_CATEGORY_ORDER.indexOf(a);
+      const ib = MARKET_CATEGORY_ORDER.indexOf(b);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      const maxA = Math.max(...catBuckets.get(a).map(getItemPriceExalted));
+      const maxB = Math.max(...catBuckets.get(b).map(getItemPriceExalted));
+      return maxB - maxA || a.localeCompare(b);
+    });
+
+    if (!state.expandedGroupsInited.market && sortedCats.length) {
+      state.expandedGroups.market.add(sortedCats[0]);
+      state.expandedGroupsInited.market = true;
+    }
+
+    const orderedVisibleIds = [];
+    const grpMap = new Map();
+    const bucketMeta = new Map();
+    let runIdx = 0;
+    sortedCats.forEach((cat) => {
+      const list = catBuckets.get(cat) || [];
+      const ids = list.map((x) => x.engname);
+      grpMap.set(cat, ids);
+      bucketMeta.set(cat, { list, startIdx: runIdx });
+      runIdx += list.length;
+      orderedVisibleIds.push(...ids);
+    });
+    state.groupItemsMap.market = grpMap;
+    state.groupBuckets.market = bucketMeta;
+    state.visibleMarketIds = orderedVisibleIds;
     $("marketFilterMeta").textContent = t("countRowsFmt", { n: filtered.length });
-    state.visibleMarketIds = filtered.map((it) => it.engname);
+    updateGroupToggleButton("market", "btnToggleMarketGroups", sortedCats, hasActiveFilter);
 
-    const baseSoundMap = buildBaseSoundMap();
-    const baseSoundPatterns = buildBaseSoundPatterns();
-    const tierRank = new Map(sortedTiers.map((tr, i) => [tr.id, i]));
-    const sizeShortMap = t("minimapSizeShort") || { "": "-", "0": "L", "1": "M", "2": "S" };
+    if (!sortedCats.length) {
+      $("marketTableBody").innerHTML = `<tr><td colspan="8" style="text-align:center;padding:36px;color:var(--text-muted);">${escapeHtml(
+        t("selectNoMatch")
+      )}</td></tr>`;
+      updateBulkBarUI("market");
+      return;
+    }
 
-    $("marketTableBody").innerHTML = filtered
-      .map((it, idx) => {
-        const isSel = state.selectedMarket.has(it.engname);
-        const tier = resolveItemTier(it);
-        const ov = overrides[it.engname] || { mode: "auto", tier_id: tier ? tier.id : "" };
-        const effTier = resolveEffectiveMarketTier(it, ov, sortedTiers);
-        const { primary, secondary } = formatItemPricePair(it, unit);
+    const htmlParts = [];
+    sortedCats.forEach((cat) => {
+      const { list, startIdx } = bucketMeta.get(cat);
+      const isExpanded = hasActiveFilter || state.expandedGroups.market.has(cat);
+      const topItem = list[0];
+      const topPriceText = topItem ? formatItemPricePair(topItem, unit).primary : "-";
+      let selCnt = 0;
+      let manualCnt = 0;
+      list.forEach((it) => {
+        if (state.selectedMarket.has(it.engname)) selCnt++;
+        const stInfo = getMarketItemStageState(it, activeStages);
+        if (stInfo.isManual) manualCnt++;
+      });
 
-        const tierTag = tier
-          ? `<span class="poe-drop-mini" style="${renderDropStyle(tier, 0.3)}">${escapeHtml(
-              state.lang === "en" ? tier.name_en || tier.name_zh : tier.name_zh
-            )}</span>`
-          : `<span style="color:var(--text-muted);">-</span>`;
-
-        const soundInfo = resolveMarketEffectiveSound(it, effTier, ov, baseSoundMap, tierRank, baseSoundPatterns);
-        const soundCls = soundInfo.isCustom
-          ? soundInfo.isMuted
-            ? "sound-muted-override"
-            : "sound-custom-override"
-          : "";
-        const mmInfo = resolveMarketEffectiveMinimap(effTier, ov, it.engname);
-        const hasMm = mmInfo.size !== "";
-        const mmSvg = renderMinimapIconSvg(mmInfo.shape || "Star", mmInfo.color || "Yellow", mmInfo.size, 15);
-        const mmShort = mmInfo.isCustom
-          ? sizeShortMap[mmInfo.size] || "-"
-          : t("marketMinimapInheritTag");
-        const mmTip = `${t("tipMarketMinimapBtn")} (${
-          mmInfo.isCustom
-            ? formatMinimapSummaryText(mmInfo.size, mmInfo.color, mmInfo.shape)
-            : `${t("marketMinimapInheritedStatus")} · ${formatMinimapSummaryText(mmInfo.size, mmInfo.color, mmInfo.shape)}`
-        })`;
-
-        const modeCls =
-          ov.mode === "fixed_show" || ov.mode === "pin_tier"
-            ? "mode-fixed-show"
-            : ov.mode === "fixed_hide"
-            ? "mode-fixed-hide"
-            : "mode-auto";
-
-        const tierPicker =
-          ov.mode === "fixed_show" || ov.mode === "pin_tier"
-            ? `<select class="select-cell" data-item-tier="${escapeHtml(it.engname)}">
-                ${sortedTiers
-                  .map(
-                    (tr) =>
-                      `<option value="${tr.id}" ${tr.id === (ov.tier_id || (tier && tier.id)) ? "selected" : ""}>${escapeHtml(
-                        state.lang === "en" ? tr.name_en || tr.name_zh : tr.name_zh
-                      )}</option>`
-                  )
-                  .join("")}
-              </select>`
-            : "";
-
-        const displayName = state.lang === "en" ? it.engname : it.item_name;
-        const clsHint = it.inferred_class ? ` · ${it.inferred_class}` : "";
-        const hoverName = `${state.lang === "en" ? it.item_name : it.engname}${clsHint}`;
-        const newStatusTag =
-          it.is_new || it.is_template_new
-            ? ` <span class="tag tag-new" title="${escapeHtml(
-                it.is_new && it.first_seen_iso ? it.first_seen_iso : it.inferred_class || ""
-              )}">${escapeHtml(t("badgeNew"))}</span>`
-            : "";
-        const alreadyRule = hasDedicatedRuleForBaseType(it.engname);
-        const promoteBtnHtml = `<button type="button" class="btn-promote${alreadyRule ? " added" : ""}" data-promote-item="${escapeHtml(
-          it.engname
-        )}" title="${escapeHtml(t("tipPromoteRule"))}" ${alreadyRule ? "disabled" : ""}>${escapeHtml(
-          alreadyRule ? t("btnRuleAdded") : t("btnPromoteRule")
-        )}</button>`;
-
-        return `
-        <tr class="${isSel ? "row-selected" : ""}">
-          <td class="col-chk"><input type="checkbox" class="bulk-chk" data-bulk-kind="market" data-bulk-id="${escapeHtml(it.engname)}" data-bulk-idx="${idx}" ${isSel ? "checked" : ""} /></td>
-          <td class="row-idx">${idx + 1}</td>
-          <td>
-            <div class="item-cell" title="${escapeHtml(hoverName)}">
-              ${it.icon ? `<img class="item-icon" src="${escapeHtml(it.icon)}" loading="lazy" alt="" />` : `<div class="item-icon"></div>`}
-              <div class="item-title">${escapeHtml(displayName)}${newStatusTag}</div>
+      htmlParts.push(`
+        <tr class="group-header-row ${isExpanded ? "" : "collapsed"}" data-group-toggle="market" data-group-key="${escapeHtml(cat)}">
+          <td class="col-chk"><input type="checkbox" class="bulk-chk" data-group-chk="market" data-group-key="${escapeHtml(cat)}" ${
+        selCnt === list.length && list.length > 0 ? "checked" : ""
+      } title="${escapeHtml(t("tipSelectAllVisible"))}" /></td>
+          <td colspan="7" class="group-header-cell">
+            <div class="group-header-inner">
+              <div class="group-header-left">
+                <span class="group-chevron">▾</span>
+                <span class="group-title">${escapeHtml(cat)}</span>
+                <span class="group-count-pill">${escapeHtml(t("groupCountFmt", { n: list.length }))}</span>
+                <span class="tag">${escapeHtml(t("groupTopPriceFmt", { price: topPriceText }))}</span>
+                ${
+                  manualCnt > 0
+                    ? `<span class="group-manual-pill">${escapeHtml(t("groupManualCountFmt", { n: manualCnt }))}</span>`
+                    : ""
+                }
+                <span class="tag tag-gold ${selCnt > 0 ? "" : "hidden"}" data-group-sel-badge="${escapeHtml(cat)}">${
+        selCnt > 0 ? escapeHtml(t("groupSelectedFmt", { n: selCnt })) : ""
+      }</span>
+              </div>
+              <div class="group-header-right">
+                <span class="group-toggle-hint" data-group-hint="1">${escapeHtml(
+                  isExpanded ? t("groupClickCollapseHint") : t("groupClickExpandHint")
+                )}</span>
+              </div>
             </div>
           </td>
-          <td><span class="tag" title="${escapeHtml(it.inferred_class || "")}">${escapeHtml(it.category)}</span></td>
-          <td>
-            <div class="price-main">${escapeHtml(primary)}</div>
-            <div class="price-sub">${escapeHtml(secondary)}</div>
-          </td>
-          <td>${tierTag}</td>
-          <td>
-            <div class="market-media-cell">
-              <button type="button" class="minimap-trigger-btn ${hasMm ? "has-icon" : ""} ${
-                mmInfo.isCustom ? "is-custom-override" : "is-inherited"
-              }" data-market-minimap="${escapeHtml(it.engname)}" title="${escapeHtml(mmTip)}">${mmSvg}<span>${escapeHtml(
-          mmShort
-        )}</span></button>
-              <select class="select-cell market-sound-select ${soundCls}" data-market-sound="${escapeHtml(
-          it.engname
-        )}" title="${escapeHtml(t("tipMarketSoundSelect"))}">${buildMarketSoundOptionsHtml(
-          soundInfo.selectValue,
-          soundInfo.autoFile
-        )}</select>
-              <button class="btn-play" type="button" data-play-sound="${escapeHtml(
-                soundInfo.effectiveFile || ""
-              )}" title="${escapeHtml(t("tipPlaySoundBtn"))}" ${soundInfo.effectiveFile ? "" : "disabled"}>${escapeHtml(
-          t("btnPlay")
-        )}</button>
-            </div>
-          </td>
-          <td>
-            <div class="inline-pair" style="flex-wrap:wrap;">
-              <select class="select-cell ${modeCls}" data-item-mode="${escapeHtml(it.engname)}" title="${escapeHtml(t("tipItemOverride"))}">
-                <option value="auto" ${ov.mode === "auto" ? "selected" : ""}>${escapeHtml(t("itemModeAuto"))}</option>
-                <option value="fixed_show" ${ov.mode === "fixed_show" ? "selected" : ""}>${escapeHtml(t("itemModeFixedShow"))}</option>
-                <option value="fixed_hide" ${ov.mode === "fixed_hide" ? "selected" : ""}>${escapeHtml(t("itemModeFixedHide"))}</option>
-                <option value="pin_tier" ${ov.mode === "pin_tier" ? "selected" : ""}>${escapeHtml(t("itemModePinTier"))}</option>
-              </select>
-              ${tierPicker}
-              ${promoteBtnHtml}
-            </div>
-          </td>
-        </tr>`;
-      })
-      .join("");
+        </tr>`);
+
+      if (isExpanded) {
+        htmlParts.push(renderMarketGroupRowsHtml(cat, list, startIdx, ctx));
+      }
+    });
+
+    $("marketTableBody").innerHTML = htmlParts.join("");
     updateBulkBarUI("market");
     if (window.KaKaSelect) window.KaKaSelect.sync($("marketTableBody"));
+    syncTableStickyHeaderHeight();
   }
 
   /* ---- SUBVIEW 1B: Tablets & Affixes ---- */
@@ -1348,7 +1902,6 @@
         price_e: ub.price_e,
         price_c: ub.price_c ?? null,
         price_d: ub.price_d,
-        is_new: Boolean(ub.is_new),
       });
     });
     (td.whole_tablets || []).forEach((wt) => {
@@ -1366,7 +1919,6 @@
         price_e: wt.price_e,
         price_c: wt.price_c ?? null,
         price_d: wt.price_d,
-        is_new: Boolean(wt.is_new),
       });
     });
     (td.affixes || []).forEach((af) => {
@@ -1383,7 +1935,6 @@
         price_e: af.price_e,
         price_c: af.price_c ?? null,
         price_d: af.price_d,
-        is_new: Boolean(af.is_new),
       });
     });
     rows.sort((a, b) => (b.price_e || 0) - (a.price_e || 0));
@@ -1417,25 +1968,115 @@
     const curO = oSel.value;
     oSel.innerHTML = `
       <option value="">${escapeHtml(t("allOverrides"))}</option>
-      <option value="new">${escapeHtml(t("onlyNew"))}</option>
       <option value="pinned">${escapeHtml(t("onlyPinned"))}</option>
     `;
     if (curO) oSel.value = curO;
+  }
+
+  function renderTabletGroupRowsHtml(groupKey, list, startIdx) {
+    const overrides = state.config.tablet_overrides || {};
+    const unit = state.config.display_unit || "d";
+    const sortedTiers = getSortedTiers();
+    const rMap = t("rarityMap");
+    let globalIdx = startIdx;
+    const rowsHtml = [];
+    list.forEach((r) => {
+      const idx = globalIdx++;
+      const isSel = state.selectedTablets.has(r.id);
+      const tier = resolveItemTier(r);
+      const ov = overrides[r.id] || { mode: "auto", tier_id: tier ? tier.id : "" };
+      const { primary, secondary } = formatItemPricePair(r, unit);
+      const mainTitle = state.lang === "en" ? r.title_en : r.title_zh;
+      const hoverTitle = state.lang === "en" ? r.title_zh : r.title_en;
+      const subText = state.lang === "en" ? r.subtitle_en : r.subtitle_zh;
+      const baseDisp = state.lang === "en" ? r.base_en : r.base_zh;
+      const baseHover = state.lang === "en" ? r.base_zh : r.base_en;
+
+      const kindTag =
+        r.kind === "unique_tablet"
+          ? `<span class="tag tag-gold">${escapeHtml(t("kindUniqueTablet"))}</span>`
+          : r.kind === "whole_tablet"
+          ? `<span class="tag tag-ok">${escapeHtml(t("kindWholeTablet"))}</span>`
+          : `<span class="tag">${escapeHtml(t("kindTabletAffix"))}</span>`;
+
+      const tierTag = tier
+        ? `<span class="poe-drop-mini" style="${renderDropStyle(tier, 0.3)}">${escapeHtml(
+            state.lang === "en" ? tier.name_en || tier.name_zh : tier.name_zh
+          )}</span>`
+        : `<span style="color:var(--text-muted);">-</span>`;
+
+      const modeCls =
+        ov.mode === "fixed_show" || ov.mode === "pin_tier"
+          ? "mode-fixed-show"
+          : ov.mode === "fixed_hide"
+          ? "mode-fixed-hide"
+          : "mode-auto";
+
+      const tierPicker =
+        ov.mode === "fixed_show" || ov.mode === "pin_tier"
+          ? `<select class="select-cell" data-tablet-tier="${escapeHtml(r.id)}">
+              ${sortedTiers
+                .map(
+                  (tr) =>
+                    `<option value="${tr.id}" ${tr.id === (ov.tier_id || (tier && tier.id)) ? "selected" : ""}>${escapeHtml(
+                      state.lang === "en" ? tr.name_en || tr.name_zh : tr.name_zh
+                    )}</option>`
+                )
+                .join("")}
+            </select>`
+          : "";
+
+      rowsHtml.push(`
+      <tr class="${isSel ? "row-selected" : ""}" data-group-parent="${escapeHtml(groupKey)}">
+        <td class="col-chk"><input type="checkbox" class="bulk-chk" data-bulk-kind="tablets" data-bulk-id="${escapeHtml(r.id)}" data-bulk-idx="${idx}" ${isSel ? "checked" : ""} /></td>
+        <td class="row-idx">${idx + 1}</td>
+        <td>
+          <div style="display:flex;flex-direction:column;gap:3px;">
+            ${kindTag}
+            <span class="item-sub">${escapeHtml(rMap[r.rarity] || r.rarity)}</span>
+          </div>
+        </td>
+        <td title="${escapeHtml(hoverTitle)}">
+          <div class="item-title">${escapeHtml(mainTitle)}</div>
+          ${subText ? `<div class="item-sub">${escapeHtml(subText)}</div>` : ""}
+        </td>
+        <td title="${escapeHtml(baseHover)}">${escapeHtml(baseDisp)}</td>
+        <td>
+          <div class="price-main">${escapeHtml(primary)}</div>
+          <div class="price-sub">${escapeHtml(secondary)}</div>
+        </td>
+        <td>${tierTag}</td>
+        <td>
+          <div class="inline-pair" style="flex-wrap:wrap;">
+            <select class="select-cell ${modeCls}" data-tablet-mode="${escapeHtml(r.id)}" title="${escapeHtml(t("tipItemOverride"))}">
+              <option value="auto" ${ov.mode === "auto" ? "selected" : ""}>${escapeHtml(t("itemModeAuto"))}</option>
+              <option value="fixed_show" ${ov.mode === "fixed_show" ? "selected" : ""}>${escapeHtml(t("itemModeFixedShow"))}</option>
+              <option value="fixed_hide" ${ov.mode === "fixed_hide" ? "selected" : ""}>${escapeHtml(t("itemModeFixedHide"))}</option>
+              <option value="pin_tier" ${ov.mode === "pin_tier" ? "selected" : ""}>${escapeHtml(t("itemModePinTier"))}</option>
+            </select>
+            ${tierPicker}
+          </div>
+        </td>
+      </tr>`);
+    });
+    return rowsHtml.join("");
   }
 
   function renderTabletsTable() {
     const rows = buildUnifiedTabletRows();
     const overrides = state.config.tablet_overrides || {};
     const unit = state.config.display_unit || "d";
-    const sortedTiers = getSortedTiers();
-    const rMap = t("rarityMap");
 
     if (!rows.length) {
       state.visibleTabletIds = [];
+      state.groupItemsMap.tablets = new Map();
+      state.groupBuckets.tablets = new Map();
+      state.groupHasFilter.tablets = false;
       $("tabletsTableBody").innerHTML = `<tr><td colspan="8" style="text-align:center;padding:42px;color:var(--text-muted);">${escapeHtml(
         t("noTabletYet")
       )}</td></tr>`;
       $("tabletFilterMeta").textContent = "";
+      updateGroupToggleButton("tablets", "btnToggleTabletGroups", [], false);
       updateBulkBarUI("tablets");
       return;
     }
@@ -1444,104 +2085,107 @@
     const kindF = $("tabletKindFilter").value;
     const rarF = $("tabletRarityFilter").value;
     const ovF = $("tabletOverrideFilter").value;
+    const hasActiveFilter = Boolean(q || kindF || rarF || ovF);
+    state.groupHasFilter.tablets = hasActiveFilter;
 
     const filtered = rows.filter((r) => {
       if (kindF && r.kind !== kindF) return false;
       if (rarF && r.rarity !== rarF) return false;
       const ov = overrides[r.id] || { mode: "auto" };
       if (ovF === "pinned" && (!ov.mode || ov.mode === "auto")) return false;
-      if (ovF === "new" && !r.is_new) return false;
       if (q && !`${r.title_zh} ${r.title_en} ${r.subtitle_zh} ${r.subtitle_en} ${r.base_zh} ${r.base_en}`.toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
 
+    const kindDefs = [
+      { key: "unique_tablet", label: t("kindUniqueTablet") },
+      { key: "whole_tablet", label: t("kindWholeTablet") },
+      { key: "tablet_affix", label: t("kindTabletAffix") },
+    ];
+    const kindBuckets = new Map();
+    filtered.forEach((r) => {
+      if (!kindBuckets.has(r.kind)) kindBuckets.set(r.kind, []);
+      kindBuckets.get(r.kind).push(r);
+    });
+    const presentGroups = kindDefs.filter((kd) => (kindBuckets.get(kd.key) || []).length > 0);
+    const groupKeys = presentGroups.map((g) => g.key);
+
+    if (!state.expandedGroupsInited.tablets && groupKeys.length) {
+      state.expandedGroups.tablets.add(groupKeys[0]);
+      state.expandedGroupsInited.tablets = true;
+    }
+
+    const orderedVisibleIds = [];
+    const grpMap = new Map();
+    const bucketMeta = new Map();
+    let runIdx = 0;
+    presentGroups.forEach((g) => {
+      const list = kindBuckets.get(g.key) || [];
+      const ids = list.map((x) => x.id);
+      grpMap.set(g.key, ids);
+      bucketMeta.set(g.key, { list, startIdx: runIdx });
+      runIdx += list.length;
+      orderedVisibleIds.push(...ids);
+    });
+    state.groupItemsMap.tablets = grpMap;
+    state.groupBuckets.tablets = bucketMeta;
+    state.visibleTabletIds = orderedVisibleIds;
     $("tabletFilterMeta").textContent = t("countRowsFmt", { n: filtered.length });
-    state.visibleTabletIds = filtered.map((r) => r.id);
+    updateGroupToggleButton("tablets", "btnToggleTabletGroups", groupKeys, hasActiveFilter);
 
-    $("tabletsTableBody").innerHTML = filtered
-      .map((r, idx) => {
-        const isSel = state.selectedTablets.has(r.id);
-        const tier = resolveItemTier(r);
-        const ov = overrides[r.id] || { mode: "auto", tier_id: tier ? tier.id : "" };
-        const { primary, secondary } = formatItemPricePair(r, unit);
-        const mainTitle = state.lang === "en" ? r.title_en : r.title_zh;
-        const hoverTitle = state.lang === "en" ? r.title_zh : r.title_en;
-        const subText = state.lang === "en" ? r.subtitle_en : r.subtitle_zh;
-        const baseDisp = state.lang === "en" ? r.base_en : r.base_zh;
-        const baseHover = state.lang === "en" ? r.base_zh : r.base_en;
+    if (!presentGroups.length) {
+      $("tabletsTableBody").innerHTML = `<tr><td colspan="8" style="text-align:center;padding:36px;color:var(--text-muted);">${escapeHtml(
+        t("selectNoMatch")
+      )}</td></tr>`;
+      updateBulkBarUI("tablets");
+      return;
+    }
 
-        const kindTag =
-          (r.kind === "unique_tablet"
-            ? `<span class="tag tag-gold">${escapeHtml(t("kindUniqueTablet"))}</span>`
-            : r.kind === "whole_tablet"
-            ? `<span class="tag tag-ok">${escapeHtml(t("kindWholeTablet"))}</span>`
-            : `<span class="tag">${escapeHtml(t("kindTabletAffix"))}</span>`) +
-          (r.is_new ? ` <span class="tag tag-new">${escapeHtml(t("badgeNew"))}</span>` : "");
+    const htmlParts = [];
+    presentGroups.forEach((g) => {
+      const { list, startIdx } = bucketMeta.get(g.key);
+      const isExpanded = hasActiveFilter || state.expandedGroups.tablets.has(g.key);
+      const topRow = list[0];
+      const topPriceText = topRow ? formatItemPricePair(topRow, unit).primary : "-";
+      let selCnt = 0;
+      list.forEach((r) => {
+        if (state.selectedTablets.has(r.id)) selCnt++;
+      });
 
-        const tierTag = tier
-          ? `<span class="poe-drop-mini" style="${renderDropStyle(tier, 0.3)}">${escapeHtml(
-              state.lang === "en" ? tier.name_en || tier.name_zh : tier.name_zh
-            )}</span>`
-          : `<span style="color:var(--text-muted);">-</span>`;
-
-        const modeCls =
-          ov.mode === "fixed_show" || ov.mode === "pin_tier"
-            ? "mode-fixed-show"
-            : ov.mode === "fixed_hide"
-            ? "mode-fixed-hide"
-            : "mode-auto";
-
-        const tierPicker =
-          ov.mode === "fixed_show" || ov.mode === "pin_tier"
-            ? `<select class="select-cell" data-tablet-tier="${escapeHtml(r.id)}">
-                ${sortedTiers
-                  .map(
-                    (tr) =>
-                      `<option value="${tr.id}" ${tr.id === (ov.tier_id || (tier && tier.id)) ? "selected" : ""}>${escapeHtml(
-                        state.lang === "en" ? tr.name_en || tr.name_zh : tr.name_zh
-                      )}</option>`
-                  )
-                  .join("")}
-              </select>`
-            : "";
-
-        return `
-        <tr class="${isSel ? "row-selected" : ""}">
-          <td class="col-chk"><input type="checkbox" class="bulk-chk" data-bulk-kind="tablets" data-bulk-id="${escapeHtml(r.id)}" data-bulk-idx="${idx}" ${isSel ? "checked" : ""} /></td>
-          <td class="row-idx">${idx + 1}</td>
-          <td>
-            <div style="display:flex;flex-direction:column;gap:3px;">
-              ${kindTag}
-              <span class="item-sub">${escapeHtml(rMap[r.rarity] || r.rarity)}</span>
+      htmlParts.push(`
+        <tr class="group-header-row ${isExpanded ? "" : "collapsed"}" data-group-toggle="tablets" data-group-key="${escapeHtml(g.key)}">
+          <td class="col-chk"><input type="checkbox" class="bulk-chk" data-group-chk="tablets" data-group-key="${escapeHtml(g.key)}" ${
+        selCnt === list.length && list.length > 0 ? "checked" : ""
+      } title="${escapeHtml(t("tipSelectAllVisible"))}" /></td>
+          <td colspan="7" class="group-header-cell">
+            <div class="group-header-inner">
+              <div class="group-header-left">
+                <span class="group-chevron">▾</span>
+                <span class="group-title">${escapeHtml(g.label)}</span>
+                <span class="group-count-pill">${escapeHtml(t("groupCountFmt", { n: list.length }))}</span>
+                <span class="tag">${escapeHtml(t("groupTopPriceFmt", { price: topPriceText }))}</span>
+                <span class="tag tag-gold ${selCnt > 0 ? "" : "hidden"}" data-group-sel-badge="${escapeHtml(g.key)}">${
+        selCnt > 0 ? escapeHtml(t("groupSelectedFmt", { n: selCnt })) : ""
+      }</span>
+              </div>
+              <div class="group-header-right">
+                <span data-group-hint="1">${escapeHtml(isExpanded ? t("groupClickCollapseHint") : t("groupClickExpandHint"))}</span>
+              </div>
             </div>
           </td>
-          <td title="${escapeHtml(hoverTitle)}">
-            <div class="item-title">${escapeHtml(mainTitle)}</div>
-            ${subText ? `<div class="item-sub">${escapeHtml(subText)}</div>` : ""}
-          </td>
-          <td title="${escapeHtml(baseHover)}">${escapeHtml(baseDisp)}</td>
-          <td>
-            <div class="price-main">${escapeHtml(primary)}</div>
-            <div class="price-sub">${escapeHtml(secondary)}</div>
-          </td>
-          <td>${tierTag}</td>
-          <td>
-            <div class="inline-pair" style="flex-wrap:wrap;">
-              <select class="select-cell ${modeCls}" data-tablet-mode="${escapeHtml(r.id)}" title="${escapeHtml(t("tipItemOverride"))}">
-                <option value="auto" ${ov.mode === "auto" ? "selected" : ""}>${escapeHtml(t("itemModeAuto"))}</option>
-                <option value="fixed_show" ${ov.mode === "fixed_show" ? "selected" : ""}>${escapeHtml(t("itemModeFixedShow"))}</option>
-                <option value="fixed_hide" ${ov.mode === "fixed_hide" ? "selected" : ""}>${escapeHtml(t("itemModeFixedHide"))}</option>
-                <option value="pin_tier" ${ov.mode === "pin_tier" ? "selected" : ""}>${escapeHtml(t("itemModePinTier"))}</option>
-              </select>
-              ${tierPicker}
-            </div>
-          </td>
-        </tr>`;
-      })
-      .join("");
+        </tr>`);
+
+      if (isExpanded) {
+        htmlParts.push(renderTabletGroupRowsHtml(g.key, list, startIdx));
+      }
+    });
+
+    $("tabletsTableBody").innerHTML = htmlParts.join("");
     updateBulkBarUI("tablets");
+    if (window.KaKaSelect) window.KaKaSelect.sync($("tabletsTableBody"));
+    syncTableStickyHeaderHeight();
   }
 
   /* ---- SUBVIEW 1C: Filter Rules Table & Unified AND/OR Condition Builder Helpers ---- */
@@ -1782,6 +2426,11 @@
       );
     }
     const btSummary = btParts.join(" · ") || "-";
+    if (!numBadgesHtml && btSummary === "-") {
+      return `<div class="cond-badge-list"><span class="cond-badge cond-badge-catchall" title="${escapeHtml(
+        t("condCatchAllTip")
+      )}">${escapeHtml(t("condCatchAllBadge"))}</span></div>`;
+    }
     return `${numBadgesHtml}${btSummary !== "-" ? `<div class="item-sub" style="max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(btSummary)}">${escapeHtml(btSummary)}</div>` : ""}`;
   }
 
@@ -1895,14 +2544,77 @@
     const fields = extractRuleNumericFields(rule);
     if (!fields.length) return "";
     const labels = t("condLabels") || {};
+    const stagesArr = getConfiguredStages();
     return `<div class="cond-badge-list">${fields
       .map((f) => {
         const lbl = labels[f.key] || f.key;
         const opSym = f.op === ">=" ? "≥" : f.op === "<=" ? "≤" : f.op || "";
         const valStr = f.distinctVals.join("/");
+        if (f.hasPerStage) {
+          const detail = stagesArr
+            .map((st) => {
+              const v = f.effectiveByStage[st.id];
+              return v !== null && v !== undefined ? `${getStageShortLabel(st)}:${opSym}${v}` : null;
+            })
+            .filter(Boolean)
+            .join(" · ");
+          const tip = t("condStagedBreakdownTipFmt", { detail });
+          return `<span class="cond-badge cond-badge-staged" title="${escapeHtml(tip)}">${escapeHtml(lbl)}${
+            opSym ? " " + opSym : ""
+          } ${escapeHtml(valStr)}</span>`;
+        }
         return `<span class="cond-badge">${escapeHtml(lbl)}${opSym ? " " + opSym : ""} ${escapeHtml(valStr)}</span>`;
       })
       .join("")}</div>`;
+  }
+
+  function formatRuleStageConditionBrief(condLines) {
+    const labels = t("condLabels") || {};
+    const parts = [];
+    (condLines || []).forEach((line) => {
+      const s = String(line || "").trim();
+      if (!s) return;
+      const rars = parseRarityLineToList(s);
+      if (rars && rars.length && rars.length < 4) {
+        parts.push(
+          rars
+            .map((k) => (state.lang === "en" ? (RARITY_LABELS[k] || { en: k }).en : (RARITY_LABELS[k] || { zh: k }).zh.split("(")[0]))
+            .join("/")
+        );
+        return;
+      }
+      const pNum = parseNumericCondLine(s);
+      if (pNum) {
+        const lbl = labels[pNum.key] || pNum.key;
+        const opSym = pNum.op === ">=" ? "≥" : pNum.op === "<=" ? "≤" : pNum.op || "";
+        parts.push(`${lbl}${opSym ? " " + opSym : ""} ${pNum.value}`);
+        return;
+      }
+      const mBool = s.match(/^(Corrupted|Identified|Mirrored|TwiceCorrupted|IsVaalUnique)\s+(True|False)$/i);
+      if (mBool) {
+        const key = BOOL_COND_KEYS.find((k) => k.toLowerCase() === mBool[1].toLowerCase()) || mBool[1];
+        const lbl = labels[key] || key;
+        const isT = mBool[2].toLowerCase() !== "false";
+        parts.push(`${lbl}:${isT ? (state.lang === "en" ? "Y" : "是") : (state.lang === "en" ? "N" : "否")}`);
+        return;
+      }
+      parts.push(s.length > 26 ? `${s.slice(0, 26)}…` : s);
+    });
+    return parts.join(", ");
+  }
+
+  function buildRuleStagePillTitle(rule, st, act) {
+    const stName = getStageDisplayName(st);
+    const actText = act === "Show" ? t("actionShow") : t("actionHide");
+    const sc = rule && rule.stage_conditions;
+    if (sc && Object.keys(sc).length > 0) {
+      const lines = Array.isArray(sc[st.id]) ? sc[st.id] : rule.extra_conditions || [];
+      const brief = formatRuleStageConditionBrief(lines);
+      if (brief) {
+        return t("ruleStageCondTipFmt", { stage: stName, act: actText, cond: brief });
+      }
+    }
+    return `${stName}: ${actText}`;
   }
 
   const POE2_CLASS_CATALOG = [
@@ -2104,17 +2816,140 @@
     modeSel.value = prevMode;
   }
 
+  function buildRuleRenderContext() {
+    const marketMap = buildMarketLookup();
+    const unit = state.config.display_unit || "d";
+    const configuredStages = getConfiguredStages();
+    const baseCatalogMap = new Map(
+      ((state.baseItemsCatalog && state.baseItemsCatalog.items) || []).map((x) => [x.en, x])
+    );
+    const sizeShortMap = t("minimapSizeShort") || { "": "无", "0": "大", "1": "中", "2": "小" };
+    return { marketMap, unit, configuredStages, baseCatalogMap, sizeShortMap };
+  }
+
+  function renderRuleGroupRowsHtml(groupKey, items, ctx) {
+    const { marketMap, unit, configuredStages, baseCatalogMap, sizeShortMap } = ctx;
+    const rowsHtml = [];
+    items.forEach(({ r, idx }) => {
+      const isSel = state.selectedRules.has(r.id);
+      const pm = r.price_mode || "stage_default";
+      const modeCls =
+        pm === "fixed_show" ? "mode-fixed-show" : pm === "fixed_hide" ? "mode-fixed-hide" : pm === "auto" ? "mode-auto" : "";
+      const locked = pm === "fixed_show" || pm === "fixed_hide";
+
+      const pills = configuredStages
+        .map((st) => {
+          const sid = st.id;
+          const act =
+            pm === "fixed_show"
+              ? "Show"
+              : pm === "fixed_hide"
+              ? "Hide"
+              : (r.stage_actions && r.stage_actions[sid]) || r.action || "Show";
+          const tip = buildRuleStagePillTitle(r, st, act);
+          return `<button type="button" class="stage-pill ${act === "Show" ? "on" : "off"} ${
+            locked ? "locked" : ""
+          }" data-rule-stage="${r.id}" data-stage-id="${escapeHtml(sid)}" ${locked ? "disabled" : ""} title="${escapeHtml(
+            tip
+          )}">${escapeHtml(getStageShortLabel(st))}</button>`;
+        })
+        .join("");
+
+      let marketHint = "";
+      const hits = (r.base_types || []).map((bt) => marketMap.get(bt)).filter(Boolean);
+      if (hits.length) {
+        const vals = hits
+          .map((h) => (unit === "d" ? h.price_d : unit === "c" ? h.price_c : h.price_e))
+          .filter((v) => v != null);
+        if (vals.length) {
+          const hi = Math.max(...vals);
+          const lo = Math.min(...vals);
+          const prec = unit === "d" ? 2 : 1;
+          const uLbl = unit.toUpperCase();
+          const txt = Math.abs(hi - lo) < 0.01 ? `${hi.toFixed(prec)}${uLbl}` : `${lo.toFixed(prec)}~${hi.toFixed(prec)}${uLbl}`;
+          marketHint = `<span class="tag tag-gold">${txt}</span>`;
+        }
+      }
+
+      const condSummaryHtml = summarizeRuleConditionsHtml(r, marketMap, baseCatalogMap);
+      const tierDriven = isRuleControlledByPriceTiers(r);
+      const hasMinimap = r.minimap_size !== "" && r.minimap_size !== null && r.minimap_size !== undefined;
+      const ruleMinimapSvg = renderMinimapIconSvg(
+        r.minimap_shape || "Star",
+        r.minimap_color || "Yellow",
+        hasMinimap ? String(r.minimap_size) : "",
+        15
+      );
+      const ruleMinimapShort = sizeShortMap[hasMinimap ? String(r.minimap_size) : ""] || "-";
+      const ruleMinimapTip = `${t("tipRuleMinimapBtn")} (${formatMinimapSummaryText(
+        hasMinimap ? String(r.minimap_size) : "",
+        r.minimap_color,
+        r.minimap_shape
+      )})`;
+      const curPlayEffect = r.play_effect || "";
+      const curSoundFile = r.sound_file || "";
+      const styleCellHtml = tierDriven
+        ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" data-jump-colors="1" title="${escapeHtml(t("tipTierControlled"))}">${escapeHtml(t("lblTierControlled"))}</button>
+          </div>`
+        : `<div style="display:flex;flex-direction:column;gap:5px;">
+            <div class="inline-pair" style="flex-wrap:wrap;">
+              <span class="poe-drop-mini" style="${renderDropStyle(r, 0.31)}">${escapeHtml((r.title || "Item").slice(0, 12))}</span>
+              <select class="select-cell" data-rule-preset="${r.id}" data-lazy-options="rule-preset" title="${escapeHtml(t("lblQuickPreset"))}">${buildLazyOptionHtml("", t("lblCustomStyle"))}</select>
+              <input type="color" class="color-wheel" title="${escapeHtml(t("lblTextColor"))}" data-rule-color="text_color" value="${rgbStrToHex(r.text_color, "#ffffff")}" />
+              <input type="color" class="color-wheel" title="${escapeHtml(t("lblBorderColor"))}" data-rule-color="border_color" value="${rgbStrToHex(r.border_color, "#ffffff")}" />
+              <input type="color" class="color-wheel" title="${escapeHtml(t("lblBgColor"))}" data-rule-color="background_color" value="${rgbStrToHex(r.background_color, "#121216")}" />
+              <input class="input-cell" style="width:54px;text-align:center;" type="number" min="0" max="100" step="1" data-rule-field="font_size" value="${clampFontSize(r.font_size, 36)}" title="0 ~ 100" />
+            </div>
+            <div class="inline-pair" style="flex-wrap:wrap;">
+              <button type="button" class="minimap-trigger-btn ${hasMinimap ? "has-icon" : ""}" data-rule-minimap="${r.id}" title="${escapeHtml(ruleMinimapTip)}">${ruleMinimapSvg}<span>${escapeHtml(ruleMinimapShort)}</span></button>
+              <select class="select-cell" style="max-width:112px;" data-rule-field="play_effect" data-lazy-options="play-effect" title="${escapeHtml(t("lblBeam"))}">${buildLazyOptionHtml(curPlayEffect, formatPlayEffectLabel(curPlayEffect))}</select>
+              <select class="select-cell" style="max-width:155px;" data-rule-field="sound_file" data-lazy-options="rule-sound" title="${escapeHtml(t("lblSound"))}">${buildLazyOptionHtml(curSoundFile, curSoundFile || t("noSound"))}</select>
+              <button class="btn-play" type="button" data-play-sound="${escapeHtml(curSoundFile)}" title="${escapeHtml(t("tipPlaySoundBtn"))}">${escapeHtml(t("btnPlay"))}</button>
+            </div>
+          </div>`;
+
+      rowsHtml.push(`
+      <tr data-rule-id="${r.id}" data-group-parent="${escapeHtml(groupKey)}" class="${isSel ? "row-selected" : ""}">
+        <td class="col-chk"><input type="checkbox" class="bulk-chk" data-bulk-kind="rules" data-bulk-id="${escapeHtml(r.id)}" data-bulk-idx="${idx}" ${isSel ? "checked" : ""} /></td>
+        <td class="row-idx">${idx + 1}</td>
+        <td><input class="input-cell" data-rule-field="section" value="${escapeHtml(r.section || "")}" /></td>
+        <td><input class="input-cell" style="font-weight:600;" data-rule-field="title" value="${escapeHtml(r.title || "")}" /></td>
+        <td>
+          <select class="select-cell ${modeCls}" data-rule-field="price_mode" title="${escapeHtml(t("tipRuleMode"))}">
+            <option value="auto" ${pm === "auto" ? "selected" : ""}>${escapeHtml(t("modeAuto"))}</option>
+            <option value="stage_default" ${pm === "stage_default" ? "selected" : ""}>${escapeHtml(t("modeStageDefault"))}</option>
+            <option value="fixed_show" ${pm === "fixed_show" ? "selected" : ""}>${escapeHtml(t("modeFixedShow"))}</option>
+            <option value="fixed_hide" ${pm === "fixed_hide" ? "selected" : ""}>${escapeHtml(t("modeFixedHide"))}</option>
+          </select>
+        </td>
+        <td><div class="stage-pills">${pills}</div></td>
+        <td>
+          <div style="display:flex;flex-direction:column;gap:4px;">
+            ${condSummaryHtml}
+            <div class="inline-pair">
+              ${marketHint}
+              <button class="btn btn-sm" type="button" data-rule-edit-cond="${r.id}" title="${escapeHtml(t("tipEditCondBtn"))}">${escapeHtml(t("btnEditCond"))}</button>
+            </div>
+          </div>
+        </td>
+        <td>${styleCellHtml}</td>
+        <td style="text-align:center;">
+          <button class="btn-more" type="button" data-rule-menu="${r.id}" title="${escapeHtml(t("colOps"))}">⋯</button>
+        </td>
+      </tr>`);
+    });
+    return rowsHtml.join("");
+  }
+
   function renderRulesTable() {
     const rules = state.config.rules || [];
     const q = ($("ruleSearch").value || "").trim().toLowerCase();
     const secF = $("ruleSectionFilter").value;
     const modeF = $("ruleModeFilter").value;
-    const marketMap = buildMarketLookup();
-    const unit = state.config.display_unit || "d";
-    const dd = state.dropdowns;
-    const configuredStages = getConfiguredStages();
-    const presetsDict = t("presets");
 
+    const hasActiveFilter = Boolean(q || secF || (modeF && modeF !== "non_market"));
+    state.groupHasFilter.rules = hasActiveFilter;
     const filtered = rules.filter((r) => {
       if (secF && r.section !== secF) return false;
       const tierDriven = isRuleControlledByPriceTiers(r);
@@ -2128,131 +2963,92 @@
       return true;
     });
 
+    // Group rules into contiguous section runs so exact top-to-bottom POE2 priority order is 100% preserved
+    const ruleGroups = [];
+    const seenSecCount = new Map();
+    filtered.forEach((r, flatIdx) => {
+      const secName = String(r.section || "未分组");
+      const lastG = ruleGroups[ruleGroups.length - 1];
+      if (lastG && lastG.section === secName) {
+        lastG.items.push({ r, idx: flatIdx });
+      } else {
+        const occ = (seenSecCount.get(secName) || 0) + 1;
+        seenSecCount.set(secName, occ);
+        const key = occ === 1 ? secName : `${secName}#${occ}`;
+        ruleGroups.push({ key, section: secName, items: [{ r, idx: flatIdx }] });
+      }
+    });
+
+    const groupKeys = ruleGroups.map((g) => g.key);
+    if (!state.expandedGroupsInited.rules && groupKeys.length) {
+      state.expandedGroups.rules.add(groupKeys[0]);
+      state.expandedGroupsInited.rules = true;
+    }
+
+    const grpMap = new Map();
+    const bucketMeta = new Map();
+    ruleGroups.forEach((g) => {
+      grpMap.set(g.key, g.items.map((x) => x.r.id));
+      bucketMeta.set(g.key, { items: g.items });
+    });
+    state.groupItemsMap.rules = grpMap;
+    state.groupBuckets.rules = bucketMeta;
     $("countRules").textContent = String(rules.filter((r) => !isRuleControlledByPriceTiers(r)).length);
     $("ruleFilterMeta").textContent = t("countRowsFmt", { n: filtered.length });
     state.visibleRuleIds = filtered.map((r) => r.id);
+    updateGroupToggleButton("rules", "btnToggleRuleGroups", groupKeys, hasActiveFilter);
 
-    const presetOptionsHtml =
-      `<option value="">${escapeHtml(t("lblCustomStyle"))}</option>` +
-      Object.keys(THEME_PRESETS)
-        .map((k) => `<option value="${k}">${escapeHtml(presetsDict[k] || k)}</option>`)
-        .join("");
+    if (!ruleGroups.length) {
+      $("rulesTableBody").innerHTML = `<tr><td colspan="9" style="text-align:center;padding:36px;color:var(--text-muted);">${escapeHtml(
+        t("selectNoMatch")
+      )}</td></tr>`;
+      updateBulkBarUI("rules");
+      return;
+    }
 
-    $("rulesTableBody").innerHTML = filtered
-      .map((r, idx) => {
-        const isSel = state.selectedRules.has(r.id);
-        const pm = r.price_mode || "stage_default";
-        const modeCls =
-          pm === "fixed_show" ? "mode-fixed-show" : pm === "fixed_hide" ? "mode-fixed-hide" : pm === "auto" ? "mode-auto" : "";
-        const locked = pm === "fixed_show" || pm === "fixed_hide";
+    const ctx = buildRuleRenderContext();
+    const htmlParts = [];
+    ruleGroups.forEach((g) => {
+      const isExpanded = hasActiveFilter || state.expandedGroups.rules.has(g.key);
+      const fromNo = g.items[0].idx + 1;
+      const toNo = g.items[g.items.length - 1].idx + 1;
+      let selCnt = 0;
+      g.items.forEach(({ r }) => {
+        if (state.selectedRules.has(r.id)) selCnt++;
+      });
 
-        const pills = configuredStages
-          .map((st) => {
-            const sid = st.id;
-            const act =
-              pm === "fixed_show"
-                ? "Show"
-                : pm === "fixed_hide"
-                ? "Hide"
-                : (r.stage_actions && r.stage_actions[sid]) || r.action || "Show";
-            const stName = getStageDisplayName(st);
-            const actText = act === "Show" ? t("actionShow") : t("actionHide");
-            return `<button type="button" class="stage-pill ${act === "Show" ? "on" : "off"} ${
-              locked ? "locked" : ""
-            }" data-rule-stage="${r.id}" data-stage-id="${escapeHtml(sid)}" ${locked ? "disabled" : ""} title="${escapeHtml(`${stName}: ${actText}`)}">${escapeHtml(getStageShortLabel(st))}</button>`;
-          })
-          .join("");
-
-        let marketHint = "";
-        const hits = (r.base_types || []).map((bt) => marketMap.get(bt)).filter(Boolean);
-        if (hits.length) {
-          const vals = hits
-            .map((h) => (unit === "d" ? h.price_d : unit === "c" ? h.price_c : h.price_e))
-            .filter((v) => v != null);
-          if (vals.length) {
-            const hi = Math.max(...vals);
-            const lo = Math.min(...vals);
-            const prec = unit === "d" ? 2 : 1;
-            const uLbl = unit.toUpperCase();
-            const txt = Math.abs(hi - lo) < 0.01 ? `${hi.toFixed(prec)}${uLbl}` : `${lo.toFixed(prec)}~${hi.toFixed(prec)}${uLbl}`;
-            marketHint = `<span class="tag tag-gold">${txt}</span>`;
-          }
-        }
-
-        const baseCatalogMap = new Map(
-          ((state.baseItemsCatalog && state.baseItemsCatalog.items) || []).map((x) => [x.en, x])
-        );
-        const condSummaryHtml = summarizeRuleConditionsHtml(r, marketMap, baseCatalogMap);
-        const tierDriven = isRuleControlledByPriceTiers(r);
-        const hasMinimap = r.minimap_size !== "" && r.minimap_size !== null && r.minimap_size !== undefined;
-        const sizeShortMap = t("minimapSizeShort") || { "": "无", "0": "大", "1": "中", "2": "小" };
-        const ruleMinimapSvg = renderMinimapIconSvg(
-          r.minimap_shape || "Star",
-          r.minimap_color || "Yellow",
-          hasMinimap ? String(r.minimap_size) : "",
-          15
-        );
-        const ruleMinimapShort = sizeShortMap[hasMinimap ? String(r.minimap_size) : ""] || "-";
-        const ruleMinimapTip = `${t("tipRuleMinimapBtn")} (${formatMinimapSummaryText(
-          hasMinimap ? String(r.minimap_size) : "",
-          r.minimap_color,
-          r.minimap_shape
-        )})`;
-        const styleCellHtml = tierDriven
-          ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-sm" data-jump-colors="1" title="${escapeHtml(t("tipTierControlled"))}">${escapeHtml(t("lblTierControlled"))}</button>
-            </div>`
-          : `<div style="display:flex;flex-direction:column;gap:5px;">
-              <div class="inline-pair" style="flex-wrap:wrap;">
-                <span class="poe-drop-mini" style="${renderDropStyle(r, 0.31)}">${escapeHtml((r.title || "Item").slice(0, 12))}</span>
-                <select class="select-cell" data-rule-preset="${r.id}" title="${escapeHtml(t("lblQuickPreset"))}">${presetOptionsHtml}</select>
-                <input type="color" class="color-wheel" title="${escapeHtml(t("lblTextColor"))}" data-rule-color="text_color" value="${rgbStrToHex(r.text_color, "#ffffff")}" />
-                <input type="color" class="color-wheel" title="${escapeHtml(t("lblBorderColor"))}" data-rule-color="border_color" value="${rgbStrToHex(r.border_color, "#ffffff")}" />
-                <input type="color" class="color-wheel" title="${escapeHtml(t("lblBgColor"))}" data-rule-color="background_color" value="${rgbStrToHex(r.background_color, "#121216")}" />
-                <input class="input-cell" style="width:54px;text-align:center;" type="number" min="0" max="100" step="1" data-rule-field="font_size" value="${clampFontSize(r.font_size, 36)}" title="0 ~ 100" />
+      htmlParts.push(`
+        <tr class="group-header-row ${isExpanded ? "" : "collapsed"}" data-group-toggle="rules" data-group-key="${escapeHtml(g.key)}">
+          <td class="col-chk"><input type="checkbox" class="bulk-chk" data-group-chk="rules" data-group-key="${escapeHtml(g.key)}" ${
+        selCnt === g.items.length && g.items.length > 0 ? "checked" : ""
+      } title="${escapeHtml(t("tipSelectAllVisible"))}" /></td>
+          <td colspan="8" class="group-header-cell">
+            <div class="group-header-inner">
+              <div class="group-header-left">
+                <span class="group-chevron">▾</span>
+                <span class="group-title">${escapeHtml(g.section)}</span>
+                <span class="group-count-pill">${escapeHtml(t("groupCountFmt", { n: g.items.length }))}</span>
+                <span class="tag">${escapeHtml(t("groupPriorityRangeFmt", { from: fromNo, to: toNo }))}</span>
+                <span class="tag tag-gold ${selCnt > 0 ? "" : "hidden"}" data-group-sel-badge="${escapeHtml(g.key)}">${
+        selCnt > 0 ? escapeHtml(t("groupSelectedFmt", { n: selCnt })) : ""
+      }</span>
               </div>
-              <div class="inline-pair" style="flex-wrap:wrap;">
-                <button type="button" class="minimap-trigger-btn ${hasMinimap ? "has-icon" : ""}" data-rule-minimap="${r.id}" title="${escapeHtml(ruleMinimapTip)}">${ruleMinimapSvg}<span>${escapeHtml(ruleMinimapShort)}</span></button>
-                <select class="select-cell" style="max-width:112px;" data-rule-field="play_effect" title="${escapeHtml(t("lblBeam"))}">
-                  ${dd.play_effects.map((p) => `<option value="${escapeHtml(p)}" ${r.play_effect === p ? "selected" : ""}>${escapeHtml(formatPlayEffectLabel(p))}</option>`).join("")}
-                </select>
-                <select class="select-cell" style="max-width:155px;" data-rule-field="sound_file" title="${escapeHtml(t("lblSound"))}">${buildSoundOptionsHtml(r.sound_file)}</select>
-                <button class="btn-play" type="button" data-play-sound="${escapeHtml(r.sound_file || "")}" title="${escapeHtml(t("tipPlaySoundBtn"))}">${escapeHtml(t("btnPlay"))}</button>
-              </div>
-            </div>`;
-
-        return `
-        <tr data-rule-id="${r.id}" class="${isSel ? "row-selected" : ""}">
-          <td class="col-chk"><input type="checkbox" class="bulk-chk" data-bulk-kind="rules" data-bulk-id="${escapeHtml(r.id)}" data-bulk-idx="${idx}" ${isSel ? "checked" : ""} /></td>
-          <td class="row-idx">${idx + 1}</td>
-          <td><input class="input-cell" data-rule-field="section" value="${escapeHtml(r.section || "")}" /></td>
-          <td><input class="input-cell" style="font-weight:600;" data-rule-field="title" value="${escapeHtml(r.title || "")}" /></td>
-          <td>
-            <select class="select-cell ${modeCls}" data-rule-field="price_mode" title="${escapeHtml(t("tipRuleMode"))}">
-              <option value="auto" ${pm === "auto" ? "selected" : ""}>${escapeHtml(t("modeAuto"))}</option>
-              <option value="stage_default" ${pm === "stage_default" ? "selected" : ""}>${escapeHtml(t("modeStageDefault"))}</option>
-              <option value="fixed_show" ${pm === "fixed_show" ? "selected" : ""}>${escapeHtml(t("modeFixedShow"))}</option>
-              <option value="fixed_hide" ${pm === "fixed_hide" ? "selected" : ""}>${escapeHtml(t("modeFixedHide"))}</option>
-            </select>
-          </td>
-          <td><div class="stage-pills">${pills}</div></td>
-          <td>
-            <div style="display:flex;flex-direction:column;gap:4px;">
-              ${condSummaryHtml}
-              <div class="inline-pair">
-                ${marketHint}
-                <button class="btn btn-sm" type="button" data-rule-edit-cond="${r.id}" title="${escapeHtml(t("tipEditCondBtn"))}">${escapeHtml(t("btnEditCond"))}</button>
+              <div class="group-header-right">
+                <span data-group-hint="1">${escapeHtml(isExpanded ? t("groupClickCollapseHint") : t("groupClickExpandHint"))}</span>
               </div>
             </div>
           </td>
-          <td>${styleCellHtml}</td>
-          <td style="text-align:center;">
-            <button class="btn-more" type="button" data-rule-menu="${r.id}" title="${escapeHtml(t("colOps"))}">⋯</button>
-          </td>
-        </tr>`;
-      })
-      .join("");
+        </tr>`);
+
+      if (isExpanded) {
+        htmlParts.push(renderRuleGroupRowsHtml(g.key, g.items, ctx));
+      }
+    });
+
+    $("rulesTableBody").innerHTML = htmlParts.join("");
     updateBulkBarUI("rules");
+    if (window.KaKaSelect) window.KaKaSelect.sync($("rulesTableBody"));
+    syncTableStickyHeaderHeight();
   }
 
   /* ---- Batch Selection & Bulk Action Bar Helpers ---- */
@@ -2302,6 +3098,7 @@
       m.chkAll.checked = visSelected === vis.length;
       m.chkAll.indeterminate = visSelected > 0 && visSelected < vis.length;
     }
+    syncGroupHeaderCheckboxes(kind);
     if (n > 0 && window.KaKaSelect) {
       window.KaKaSelect.sync(m.bar);
     }
@@ -2318,17 +3115,19 @@
       <option value="fixed_hide">${escapeHtml(t("itemModeFixedHide"))}</option>
       <option value="pin_tier">${escapeHtml(t("itemModePinTier"))}</option>`;
 
-    const bmMode = $("bulkMarketMode");
-    const bmTier = $("bulkMarketTier");
-    const bmTierWrap = $("bulkMarketTierWrap");
-    if (bmMode && bmTier) {
-      const prevM = bmMode.value || "fixed_hide";
-      const prevT = bmTier.value;
-      bmMode.innerHTML = overrideModeHtml;
-      bmMode.value = prevM;
-      bmTier.innerHTML = tierOptsHtml;
-      if (prevT) bmTier.value = prevT;
-      if (bmTierWrap) bmTierWrap.classList.toggle("hidden", bmMode.value !== "fixed_show" && bmMode.value !== "pin_tier");
+    const bmFloor = $("bulkMarketFloor");
+    if (bmFloor) {
+      const prevF = bmFloor.options.length ? bmFloor.value : "";
+      const floorOptsHtml = [
+        `<option value="">${escapeHtml(t("marketFloorTierAuto"))}</option>`,
+        ...sortedTiers.map((tr) => {
+          const nm = state.lang === "en" ? tr.name_en || tr.name_zh : tr.name_zh;
+          const shortNm = nm.split(" ")[0];
+          return `<option value="${tr.id}">${escapeHtml(t("marketFloorTierFmt", { name: shortNm }))}</option>`;
+        }),
+      ].join("");
+      bmFloor.innerHTML = floorOptsHtml;
+      bmFloor.value = Array.from(bmFloor.options).some((o) => o.value === prevF) ? prevF : "";
     }
 
     const bmSound = $("bulkMarketSound");
@@ -2341,6 +3140,24 @@
       ];
       bmSound.innerHTML = sOpts.join("");
       bmSound.value = prevS;
+    }
+
+    const bmStagePills = $("bulkMarketStagePills");
+    if (bmStagePills) {
+      const editableStages = getConfiguredStages().filter((s) => !isStrictPriceStage(s));
+      const validIds = new Set(editableStages.map((s) => s.id));
+      state.bulkMarketStages.forEach((sid) => {
+        if (!validIds.has(sid)) state.bulkMarketStages.delete(sid);
+      });
+      bmStagePills.innerHTML = editableStages
+        .map((st) => {
+          const active = state.bulkMarketStages.has(st.id);
+          const fullName = `${st.order}. ${getStageDisplayName(st)}`;
+          return `<button type="button" class="bulk-stage-pill ${active ? "active" : ""}" data-bulk-stage-toggle="${escapeHtml(
+            st.id
+          )}" title="${escapeHtml(fullName)}">${escapeHtml(getStageShortLabel(st))}</button>`;
+        })
+        .join("");
     }
 
     const btMode = $("bulkTabletMode");
@@ -2573,8 +3390,13 @@
       )
       .join("");
 
-    // Dynamic stages list (up to max_stages = 10)
+    // Pure Filter Stage Management (CRUD + Batch Selection, cutoffs moved to Market left sidebar)
+    renderMarketCutoffSidebar();
     const stagesArr = getConfiguredStages();
+    const validIds = new Set(stagesArr.map((s) => s.id));
+    Array.from(state.selectedStages).forEach((sid) => {
+      if (!validIds.has(sid)) state.selectedStages.delete(sid);
+    });
     const maxStages = (state.dropdowns && state.dropdowns.max_stages) || 10;
     if ($("countStages")) $("countStages").textContent = String(stagesArr.length);
     const limitHint = $("stagesLimitHint");
@@ -2585,40 +3407,54 @@
       btnAddStage.disabled = Boolean(state.serverStopped || full);
       btnAddStage.title = full ? t("tipAddStageFull") : t("tipAddStage");
     }
+    const fullStages = stagesArr.length >= maxStages;
     $("stagesList").innerHTML = stagesArr
       .map((s, idx) => {
-        const title = `${s.order}. ${getStageDisplayName(s)}`;
-        const desc = state.lang === "en" ? s.description_en || s.description_zh || "" : s.description_zh || s.description_en || "";
-        const hideChecked = Boolean(s.hide_below_min);
-        const cutoffDisabled = !hideChecked;
+        const isSel = state.selectedStages.has(s.id);
+        const curName = state.lang === "en" ? s.name_en || s.name_zh || "" : s.name_zh || s.name_en || "";
+        const curShort = getStageShortLabel(s);
+        const curDesc = state.lang === "en" ? s.description_en || s.description_zh || "" : s.description_zh || s.description_en || "";
+        const nameField = state.lang === "en" ? "name_en" : "name_zh";
+        const descField = state.lang === "en" ? "description_en" : "description_zh";
         const delBtnHtml = s.is_custom
           ? `<button class="btn btn-sm btn-danger-text" type="button" data-stage-del="${escapeHtml(s.id)}" title="${escapeHtml(t("tipStageDeleteBtn"))}">${escapeHtml(t("btnDelete"))}</button>`
           : "";
         return `
-        <div class="stage-row" data-stage-idx="${idx}" title="${escapeHtml(desc)}">
+        <div class="stage-row ${isSel ? "row-selected" : ""}" data-stage-idx="${idx}" data-stage-id="${escapeHtml(s.id)}">
+          <input type="checkbox" class="bulk-chk" data-stage-bulk-chk="${escapeHtml(s.id)}" ${isSel ? "checked" : ""} />
           <label class="checkbox-label" title="${escapeHtml(t("tipStageEnabled"))}">
             <input type="checkbox" data-stage-check="enabled" ${s.enabled ? "checked" : ""} />
             <span>${escapeHtml(t("lblEnabled"))}</span>
           </label>
-          <div>
-            <span class="stage-title-main">${escapeHtml(title)}</span>
+          <div class="stage-name-wrap">
+            <input class="input" style="height:28px;font-weight:600;" type="text" maxlength="24" data-stage-field="${nameField}" value="${escapeHtml(curName)}" placeholder="${escapeHtml(t("phStageName"))}" />
             <span class="stage-title-file">${escapeHtml(s.filename)}</span>
           </div>
-          <div class="inline-pair" style="${cutoffDisabled ? "opacity:0.45;" : ""}" title="${escapeHtml(t("tipStageMinPrice"))}">
-            <input class="input" style="width:72px;height:28px;" type="number" step="0.1" min="0" data-stage-field="min_price" value="${s.min_price}" ${cutoffDisabled ? "disabled" : ""} />
-            <select class="select" style="flex:1;height:28px;" data-stage-field="min_price_unit" ${cutoffDisabled || getAvailableUnits().length <= 1 ? "disabled" : ""}>${buildUnitOptionsHtml(s.min_price_unit)}</select>
-          </div>
-          <label class="checkbox-label" title="${escapeHtml(t("tipStageHideBelow"))}">
-            <input type="checkbox" data-stage-check="hide_below_min" ${hideChecked ? "checked" : ""} />
-            <span>${escapeHtml(t("lblHideBelow"))}</span>
-          </label>
+          <input class="input" style="height:28px;text-align:center;" type="text" maxlength="2" data-stage-field="short_label" value="${escapeHtml(curShort)}" placeholder="${escapeHtml(t("phStageShort"))}" title="${escapeHtml(t("lblNewStageShort"))}" />
+          <input class="input" style="height:28px;" type="text" maxlength="140" data-stage-field="${descField}" value="${escapeHtml(curDesc)}" placeholder="${escapeHtml(t("phStageDesc"))}" />
           <div class="stage-row-actions">
             <button class="btn btn-sm" type="button" data-preview-stage="${escapeHtml(s.id)}" title="${escapeHtml(t("tipPreviewStageBtn"))}">${escapeHtml(t("btnPreview"))}</button>
+            <button class="btn btn-sm" type="button" data-stage-clone="${escapeHtml(s.id)}" title="${escapeHtml(t("tipStageCloneBtn"))}" ${fullStages ? "disabled" : ""}>${escapeHtml(t("btnStageClone"))}</button>
             ${delBtnHtml}
           </div>
         </div>`;
       })
       .join("");
+    updateStagesBulkBarUI();
+  }
+
+  function updateStagesBulkBarUI() {
+    const stagesArr = getConfiguredStages();
+    const selN = state.selectedStages.size;
+    const bar = $("stagesBulkBar");
+    const cnt = $("stagesBulkCount");
+    const chkAll = $("chkAllStages");
+    if (bar) bar.classList.toggle("hidden", selN === 0);
+    if (cnt) cnt.textContent = t("stagesBulkSelectedFmt", { n: selN });
+    if (chkAll) {
+      chkAll.checked = stagesArr.length > 0 && selN === stagesArr.length;
+      chkAll.indeterminate = selN > 0 && selN < stagesArr.length;
+    }
   }
 
   function renderAll() {
@@ -2667,9 +3503,70 @@
         document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
         document.querySelectorAll(".subview").forEach((v) => v.classList.toggle("active", v.id === `subview-${state.activeSubview}`));
         $("workbenchInner").classList.toggle("wide-mode", state.activeSubview === "rules");
-        if (window.KaKaSelect) window.KaKaSelect.sync(document);
+        syncTableStickyHeaderHeight();
       });
     });
+
+    const toggleTableGroupInPlace = (kind, grpRow, gk) => {
+      const expSet = state.expandedGroups[kind];
+      const wasExpanded = !grpRow.classList.contains("collapsed");
+      const btnId = kind === "market" ? "btnToggleMarketGroups" : kind === "tablets" ? "btnToggleTabletGroups" : "btnToggleRuleGroups";
+      const allKeys = Array.from((state.groupItemsMap[kind] && state.groupItemsMap[kind].keys()) || []);
+      const hintSpan = grpRow.querySelector('[data-group-hint="1"]');
+
+      if (wasExpanded) {
+        expSet.delete(gk);
+        const scrollbox = grpRow.closest(".table-scrollbox");
+        const prevScrollTop = scrollbox ? scrollbox.scrollTop : 0;
+        const theadH = scrollbox ? parseFloat(getComputedStyle(scrollbox).getPropertyValue("--thead-h")) || 36 : 36;
+        grpRow.classList.add("collapsed");
+        if (hintSpan) hintSpan.textContent = t("groupClickExpandHint");
+        let cur = grpRow.nextElementSibling;
+        while (cur && cur.dataset.groupParent === gk) {
+          const nxt = cur.nextElementSibling;
+          cur.remove();
+          cur = nxt;
+        }
+        if (scrollbox && prevScrollTop > 0) {
+          const grpTop = grpRow.offsetTop;
+          if (prevScrollTop > grpTop - theadH) {
+            scrollbox.scrollTop = Math.max(0, grpTop - theadH);
+          }
+        }
+      } else {
+        expSet.add(gk);
+        grpRow.classList.remove("collapsed");
+        if (hintSpan) hintSpan.textContent = t("groupClickCollapseHint");
+        const bucket = state.groupBuckets[kind] && state.groupBuckets[kind].get(gk);
+        if (bucket) {
+          let rowsHtml = "";
+          if (kind === "market") {
+            rowsHtml = renderMarketGroupRowsHtml(gk, bucket.list, bucket.startIdx, buildMarketRenderContext());
+          } else if (kind === "tablets") {
+            rowsHtml = renderTabletGroupRowsHtml(gk, bucket.list, bucket.startIdx);
+          } else {
+            rowsHtml = renderRuleGroupRowsHtml(gk, bucket.items, buildRuleRenderContext());
+          }
+          if (rowsHtml) {
+            grpRow.insertAdjacentHTML("afterend", rowsHtml);
+            const inserted = [];
+            let cur = grpRow.nextElementSibling;
+            while (cur && cur.dataset.groupParent === gk) {
+              inserted.push(cur);
+              cur = cur.nextElementSibling;
+            }
+            if (window.KaKaSelect && inserted.length) {
+              window.KaKaSelect.syncNodes(inserted);
+            }
+            if (state.serverStopped && inserted.length) {
+              inserted.forEach((tr) => applyReadOnlyLock(tr));
+            }
+          }
+        }
+      }
+      updateGroupToggleButton(kind, btnId, allKeys, false);
+      syncTableStickyHeaderHeight();
+    };
 
     // ---- Batch Selection Checkboxes (Select All Visible + Shift+Click Range Select) ----
     const bindTableSelection = (kind, tbodyId, chkAllId) => {
@@ -2692,6 +3589,34 @@
       }
       if (tbody) {
         tbody.addEventListener("click", (e) => {
+          const grpChk = e.target.closest(`input[data-group-chk="${kind}"]`);
+          if (grpChk) {
+            e.stopPropagation();
+            if (state.serverStopped) return;
+            const gk = grpChk.dataset.groupKey;
+            const ids = (state.groupItemsMap[kind] && state.groupItemsMap[kind].get(gk)) || [];
+            const m = _bulkMeta(kind);
+            if (grpChk.checked) {
+              ids.forEach((id) => m.set.add(id));
+            } else {
+              ids.forEach((id) => m.set.delete(id));
+            }
+            tbody.querySelectorAll(`input[data-bulk-kind="${kind}"]`).forEach((box) => {
+              const bid = box.dataset.bulkId;
+              const isSel = m.set.has(bid);
+              box.checked = isSel;
+              const tr = box.closest("tr");
+              if (tr) tr.classList.toggle("row-selected", isSel);
+            });
+            updateBulkBarUI(kind);
+            return;
+          }
+          const grpRow = e.target.closest(`tr[data-group-toggle="${kind}"]`);
+          if (grpRow) {
+            const gk = grpRow.dataset.groupKey;
+            toggleTableGroupInPlace(kind, grpRow, gk);
+            return;
+          }
           const cb = e.target.closest(`input[data-bulk-kind="${kind}"]`);
           if (!cb || state.serverStopped) return;
           const m = _bulkMeta(kind);
@@ -2730,6 +3655,27 @@
     bindTableSelection("tablets", "tabletsTableBody", "chkAllTablets");
     bindTableSelection("rules", "rulesTableBody", "chkAllRules");
 
+    const bindGroupToggleAll = (kind, btnId, renderFn) => {
+      const btn = $(btnId);
+      if (!btn) return;
+      btn.addEventListener("click", () => {
+        const keys = Array.from((state.groupItemsMap[kind] && state.groupItemsMap[kind].keys()) || []);
+        if (!keys.length) return;
+        const expSet = state.expandedGroups[kind];
+        const allOpen = keys.every((k) => expSet.has(k));
+        if (allOpen) {
+          keys.forEach((k) => expSet.delete(k));
+        } else {
+          keys.forEach((k) => expSet.add(k));
+        }
+        renderFn();
+        applyReadOnlyLock();
+      });
+    };
+    bindGroupToggleAll("market", "btnToggleMarketGroups", renderMarketTable);
+    bindGroupToggleAll("tablets", "btnToggleTabletGroups", renderTabletsTable);
+    bindGroupToggleAll("rules", "btnToggleRuleGroups", renderRulesTable);
+
     // ---- Bulk Actions: Market ----
     const syncOverrideTierVisibility = (modeId, wrapId) => {
       const mEl = $(modeId);
@@ -2739,7 +3685,6 @@
       wEl.classList.toggle("hidden", !showTier);
       if (window.KaKaSelect) window.KaKaSelect.sync(mEl.parentElement);
     };
-    $("bulkMarketMode").addEventListener("change", () => syncOverrideTierVisibility("bulkMarketMode", "bulkMarketTierWrap"));
     $("btnBulkMarketClear").addEventListener("click", () => {
       state.selectedMarket.clear();
       renderMarketTable();
@@ -2751,37 +3696,126 @@
       return opt ? opt.textContent.trim() : el.value;
     };
 
-    $("btnBulkMarketApply").addEventListener("click", () => {
+    const btnBulkMarketFloor = $("btnBulkMarketFloor");
+    if (btnBulkMarketFloor) {
+      btnBulkMarketFloor.addEventListener("click", () => {
+        if (state.serverStopped || !state.selectedMarket.size) return;
+        const floorChoice = ($("bulkMarketFloor") && $("bulkMarketFloor").value) || "";
+        const count = state.selectedMarket.size;
+        const detail = `${t("colMarketFloor")} → ${getSelectedOptionLabel("bulkMarketFloor")}`;
+        openConfirmDialog(
+          t("confirmBulkEditTitle"),
+          t("confirmBulkEditBody", { n: count, detail }),
+          t("btnConfirm"),
+          () => {
+            state.config.item_overrides = state.config.item_overrides || {};
+            const allStages = getConfiguredStages();
+            state.selectedMarket.forEach((eng) => {
+              const stInfo = getMarketItemStageState(eng, allStages);
+              const prev = { ...(state.config.item_overrides[eng] || {}) };
+              const nextOv = { ...prev, mode: "stage_select", stages: { ...stInfo.stages } };
+              delete nextOv.tier_id;
+              if (floorChoice) nextOv.min_tier_id = floorChoice;
+              else delete nextOv.min_tier_id;
+              state.config.item_overrides[eng] = nextOv;
+              cleanupMarketOverride(eng);
+            });
+            scheduleAutoSave();
+            renderMarketTable();
+            applyReadOnlyLock();
+            showToast(t("toastBulkApplied", { n: count }), "success");
+          }
+        );
+      });
+    }
+
+    const bmStagePillsEl = $("bulkMarketStagePills");
+    if (bmStagePillsEl) {
+      bmStagePillsEl.addEventListener("click", (e) => {
+        const pill = e.target.closest("button[data-bulk-stage-toggle]");
+        if (!pill || state.serverStopped) return;
+        const sid = pill.dataset.bulkStageToggle;
+        if (state.bulkMarketStages.has(sid)) state.bulkMarketStages.delete(sid);
+        else state.bulkMarketStages.add(sid);
+        pill.classList.toggle("active", state.bulkMarketStages.has(sid));
+      });
+    }
+
+    const runBulkMarketStageAction = (targetShow) => {
       if (state.serverStopped || !state.selectedMarket.size) return;
-      const mode = $("bulkMarketMode").value || "auto";
-      const tierId = $("bulkMarketTier").value || (getSortedTiers()[0] && getSortedTiers()[0].id) || "";
+      const allStages = getConfiguredStages();
+      const editableStages = allStages.filter((s) => !isStrictPriceStage(s));
+      const pickedStages = editableStages.filter((s) => state.bulkMarketStages.has(s.id));
+      if (!pickedStages.length) {
+        showToast(t("toastSelectAtLeastOneStage"), "warn");
+        return;
+      }
       const count = state.selectedMarket.size;
-      const modeLbl = getSelectedOptionLabel("bulkMarketMode");
-      const tierLbl = mode === "fixed_show" || mode === "pin_tier" ? ` (${getSelectedOptionLabel("bulkMarketTier")})` : "";
+      const pickedLabel = pickedStages.map((s) => getStageDisplayName(s)).join(" / ");
+      const actLabel = targetShow ? t("btnBulkStageShow") : t("btnBulkStageHide");
+      const detail = `${actLabel} [${pickedLabel}]`;
       openConfirmDialog(
         t("confirmBulkEditTitle"),
-        t("confirmBulkEditBody", { n: count, detail: `${modeLbl}${tierLbl}` }),
+        t("confirmBulkEditBody", { n: count, detail }),
         t("btnConfirm"),
         () => {
           state.config.item_overrides = state.config.item_overrides || {};
           state.selectedMarket.forEach((eng) => {
+            const stInfo = getMarketItemStageState(eng, allStages);
             const prev = { ...(state.config.item_overrides[eng] || {}) };
-            if (mode === "auto") {
-              prev.mode = "auto";
-              delete prev.tier_id;
-              state.config.item_overrides[eng] = prev;
-              cleanupMarketOverride(eng);
-            } else {
-              state.config.item_overrides[eng] = { ...prev, mode, tier_id: tierId };
-            }
+            const stMap = {};
+            editableStages.forEach((s) => {
+              stMap[s.id] = state.bulkMarketStages.has(s.id) ? Boolean(targetShow) : Boolean(stInfo.stages[s.id]);
+            });
+            delete prev.tier_id;
+            state.config.item_overrides[eng] = { ...prev, mode: "stage_select", stages: stMap };
+            cleanupMarketOverride(eng);
           });
           scheduleAutoSave();
           renderMarketTable();
+          renderSettings();
           applyReadOnlyLock();
           showToast(t("toastBulkApplied", { n: count }), "success");
         }
       );
-    });
+    };
+    const btnBulkMarketStageShow = $("btnBulkMarketStageShow");
+    if (btnBulkMarketStageShow) {
+      btnBulkMarketStageShow.addEventListener("click", () => runBulkMarketStageAction(true));
+    }
+    const btnBulkMarketStageHide = $("btnBulkMarketStageHide");
+    if (btnBulkMarketStageHide) {
+      btnBulkMarketStageHide.addEventListener("click", () => runBulkMarketStageAction(false));
+    }
+
+    const btnBulkMarketResetAuto = $("btnBulkMarketResetAuto");
+    if (btnBulkMarketResetAuto) {
+      btnBulkMarketResetAuto.addEventListener("click", () => {
+        if (state.serverStopped || !state.selectedMarket.size) return;
+        const count = state.selectedMarket.size;
+        openConfirmDialog(
+          t("confirmBulkEditTitle"),
+          t("confirmBulkEditBody", { n: count, detail: t("btnBulkResetAuto") }),
+          t("btnConfirm"),
+          () => {
+            state.config.item_overrides = state.config.item_overrides || {};
+            state.selectedMarket.forEach((eng) => {
+              const prev = state.config.item_overrides[eng];
+              if (!prev) return;
+              const next = { ...prev, mode: "auto" };
+              delete next.stages;
+              delete next.tier_id;
+              state.config.item_overrides[eng] = next;
+              cleanupMarketOverride(eng);
+            });
+            scheduleAutoSave();
+            renderMarketTable();
+            applyReadOnlyLock();
+            showToast(t("toastBulkResetAuto", { n: count }), "success");
+          }
+        );
+      });
+    }
 
     const btnBulkMarketSound = $("btnBulkMarketSound");
     if (btnBulkMarketSound) {
@@ -3216,42 +4250,99 @@
       if (cb) cb();
     });
 
-    // Market filters & overrides
-    const discEl = $("discoveryBadges");
-    if (discEl) {
-      discEl.addEventListener("click", async (e) => {
-        const ackBtn = e.target.closest("[data-ack-new]");
-        if (ackBtn) {
-          if (state.serverStopped) return;
-          try {
-            const res = await apiRequest("/api/ack-new-items", { method: "POST", body: "{}" });
-            if (res.prices) state.prices = res.prices;
-            const ovSel = $("marketOverrideFilter");
-            if (ovSel && ovSel.value === "new") ovSel.value = "";
-            renderAll();
-            showToast(t("toastAckNew", { n: res.cleared || 0 }), "success");
-          } catch (err) {
-            showToast(err.message, "error");
-          }
-          return;
+    // Left Live Cutoff Sidebar (Toggle + Live Unified Stage Cutoff Edits)
+    const btnToggleSidebar = $("btnToggleCutoffSidebar");
+    if (btnToggleSidebar) {
+      btnToggleSidebar.addEventListener("click", () => {
+        state.marketCutoffSidebarCollapsed = !state.marketCutoffSidebarCollapsed;
+        renderMarketCutoffSidebar();
+        syncTableStickyHeaderHeight();
+      });
+    }
+    const mcbList = $("marketCutoffStageList");
+    if (mcbList) {
+      mcbList.addEventListener("click", (e) => {
+        const detBtn = e.target.closest("[data-mcb-stage-detail]");
+        if (!detBtn) return;
+        const sid = detBtn.dataset.mcbStageDetail;
+        if (state.marketStageDetail && state.marketStageDetail.stageId === sid) {
+          state.marketStageDetail = null;
+        } else {
+          const allStages = getConfiguredStages();
+          const items = (state.prices && state.prices.items) || [];
+          let hideN = 0;
+          items.forEach((it) => {
+            if (!getMarketItemStageState(it, allStages).stages[sid]) hideN++;
+          });
+          state.marketStageDetail = { stageId: sid, view: hideN > 0 ? "hidden" : "shown" };
         }
-        const pill = e.target.closest("[data-disc-filter]");
-        if (!pill) return;
-        const fval = pill.dataset.discFilter;
-        // Jump to Market subview and apply filter
-        const mktBtn = document.querySelector('.seg-btn[data-subview="market"]');
-        if (mktBtn) mktBtn.click();
-        const ovSel = $("marketOverrideFilter");
-        if (ovSel) {
-          ovSel.value = ovSel.value === fval ? "" : fval;
-          if (window.KaKaSelect) window.KaKaSelect.syncOne(ovSel);
+        renderMarketTable();
+        applyReadOnlyLock();
+      });
+      mcbList.addEventListener("change", (e) => {
+        if (state.serverStopped) return;
+        const sid = e.target.dataset.mcbStageVal || e.target.dataset.mcbStageUnit;
+        if (!sid) return;
+        const st = getConfiguredStages().find((s) => s.id === sid);
+        if (!st) return;
+        const card = e.target.closest("[data-mcb-stage-card]");
+        const valInp = card ? card.querySelector("[data-mcb-stage-val]") : null;
+        const unitSel = card ? card.querySelector("[data-mcb-stage-unit]") : null;
+        if (valInp) st.min_price = Math.max(0, Number(valInp.value) || 0);
+        if (unitSel && unitSel.value) st.min_price_unit = unitSel.value;
+        st.hide_below_min = st.min_price > 0;
+        scheduleAutoSave();
+        if (state.marketStageDetail && state.marketStageDetail.stageId === sid) {
+          renderMarketTable();
+        } else {
+          renderMarketCutoffSidebar();
+          refreshAllExpandedMarketRowsInPlace();
         }
+        applyReadOnlyLock();
+      });
+    }
+
+    const sdbBar = $("marketStageDetailBar");
+    if (sdbBar) {
+      sdbBar.addEventListener("click", (e) => {
+        const tabBtn = e.target.closest("[data-sdb-view]");
+        if (!tabBtn || !state.marketStageDetail) return;
+        const nextView = tabBtn.dataset.sdbView;
+        if (state.marketStageDetail.view === nextView) return;
+        state.marketStageDetail.view = nextView;
+        renderMarketTable();
+        applyReadOnlyLock();
+      });
+    }
+    const btnCloseDetail = $("btnCloseStageDetail");
+    if (btnCloseDetail) {
+      btnCloseDetail.addEventListener("click", () => {
+        state.marketStageDetail = null;
         renderMarketTable();
         applyReadOnlyLock();
       });
     }
 
     $("marketTableBody").addEventListener("click", (e) => {
+      const resetAutoBtn = e.target.closest("[data-market-reset-auto]");
+      if (resetAutoBtn) {
+        if (state.serverStopped) return;
+        const eng = resetAutoBtn.dataset.marketResetAuto;
+        state.config.item_overrides = state.config.item_overrides || {};
+        const prev = state.config.item_overrides[eng];
+        if (prev) {
+          const next = { ...prev, mode: "auto" };
+          delete next.stages;
+          delete next.tier_id;
+          state.config.item_overrides[eng] = next;
+          cleanupMarketOverride(eng);
+        }
+        scheduleAutoSave();
+        const itemObj = ((state.prices && state.prices.items) || []).find((x) => x.engname === eng);
+        refreshMarketRowStageCellInPlace(resetAutoBtn.closest("tr"), itemObj);
+        renderMarketCutoffSidebar();
+        return;
+      }
       const playBtn = e.target.closest("[data-play-sound]");
       if (playBtn) {
         if (!playBtn.disabled && playBtn.dataset.playSound) playSound(playBtn.dataset.playSound);
@@ -3262,54 +4353,49 @@
         if (!state.serverStopped) openMinimapModal({ kind: "market_item", id: mmBtn.dataset.marketMinimap });
         return;
       }
-      const btn = e.target.closest("[data-promote-item]");
-      if (!btn || btn.disabled || state.serverStopped) return;
-      const eng = btn.dataset.promoteItem;
-      const item = ((state.prices && state.prices.items) || []).find((x) => x.engname === eng);
-      if (!item) return;
-      const sortedTiers = getSortedTiers();
-      const ov = (state.config.item_overrides || {})[eng] || { mode: "auto" };
-      const tier = resolveEffectiveMarketTier(item, ov, sortedTiers) || {};
-      const baseSoundMap = buildBaseSoundMap();
-      const baseSoundPatterns = buildBaseSoundPatterns();
-      const tierRank = new Map(sortedTiers.map((tr, i) => [tr.id, i]));
-      const soundInfo = resolveMarketEffectiveSound(item, tier, ov, baseSoundMap, tierRank, baseSoundPatterns);
-      const mmInfo = resolveMarketEffectiveMinimap(tier, ov, eng);
-      const cls = item.inferred_class || "Stackable Currency";
-      state.config.rules.unshift({
-        id: `rule_custom_${Date.now()}`,
-        order: 0,
-        section: "新增独立规则",
-        title: item.item_name || eng,
-        action: "Show",
-        price_mode: "fixed_show",
-        is_market_linked: true,
-        has_special_conditions: false,
-        classes: [cls],
-        base_types: [eng],
-        base_type_exact: true,
-        extra_conditions: [],
-        stage_actions: buildAllStageActionsObj("Show"),
-        stage_conditions: {},
-        text_color: tier.text_color || "255 255 255",
-        border_color: tier.border_color || "255 190 0",
-        background_color: tier.background_color || "24 98 206 255",
-        font_size: Number(tier.font_size) || 44,
-        minimap_size: mmInfo.size,
-        minimap_color: mmInfo.color,
-        minimap_shape: mmInfo.shape,
-        play_effect: tier.play_effect || "Yellow",
-        sound_file: soundInfo.effectiveFile || "",
-        sound_volume: soundInfo.effectiveFile ? Number(tier.sound_volume) || 300 : 0,
-        disable_drop_sound: Boolean(soundInfo.effectiveFile),
-      });
-      scheduleAutoSave();
-      renderHeader();
-      populateRuleFilters();
-      renderRulesTable();
-      renderMarketTable();
-      applyReadOnlyLock();
-      showToast(t("toastAddedRule", { name: item.item_name || eng, cls }), "success", 5500, true);
+      const restoreBtn = e.target.closest("[data-market-restore]");
+      if (restoreBtn) {
+        if (state.serverStopped) return;
+        const eng = restoreBtn.dataset.marketRestore;
+        state.config.item_overrides = state.config.item_overrides || {};
+        const prev = { ...(state.config.item_overrides[eng] || {}) };
+        prev.mode = "auto";
+        delete prev.stages;
+        delete prev.min_tier_id;
+        delete prev.tier_id;
+        state.config.item_overrides[eng] = prev;
+        cleanupMarketOverride(eng);
+        scheduleAutoSave();
+        renderMarketTable();
+        applyReadOnlyLock();
+        return;
+      }
+      const stBtn = e.target.closest("[data-market-stage]");
+      if (stBtn) {
+        if (state.serverStopped || stBtn.disabled) return;
+        const eng = stBtn.dataset.marketStage;
+        const sid = stBtn.dataset.stageId;
+        state.config.item_overrides = state.config.item_overrides || {};
+        const allStages = getConfiguredStages();
+        const targetStage = allStages.find((s) => s.id === sid);
+        if (isStrictPriceStage(targetStage)) return;
+        const itemObj = ((state.prices && state.prices.items) || []).find((x) => x.engname === eng) || null;
+        const stInfo = getMarketItemStageState(itemObj || eng, allStages);
+        const prev = { ...(state.config.item_overrides[eng] || {}) };
+        const stMap = {};
+        allStages.forEach((s) => {
+          if (!isStrictPriceStage(s)) stMap[s.id] = Boolean(stInfo.stages[s.id]);
+        });
+        stMap[sid] = !Boolean(stMap[sid]);
+        delete prev.tier_id;
+        state.config.item_overrides[eng] = { ...prev, mode: "stage_select", stages: stMap };
+        cleanupMarketOverride(eng);
+        scheduleAutoSave();
+
+        refreshMarketRowStageCellInPlace(stBtn.closest("tr"), itemObj);
+        renderMarketCutoffSidebar();
+        return;
+      }
     });
 
     ["marketSearch", "marketSourceFilter", "marketCategoryFilter", "marketTierFilter", "marketOverrideFilter"].forEach(
@@ -3329,15 +4415,42 @@
         if (mode === "auto") {
           prev.mode = "auto";
           delete prev.tier_id;
+          delete prev.min_tier_id;
+          delete prev.stages;
           state.config.item_overrides[eng] = prev;
           cleanupMarketOverride(eng);
+        } else if (mode === "stage_select") {
+          const curItem = ((state.prices && state.prices.items) || []).find((x) => x.engname === eng);
+          const autoMap = computeLiveAutoStagesMap(curItem);
+          const stMap = {};
+          getConfiguredStages().forEach((s) => {
+            stMap[s.id] = prev.stages && s.id in prev.stages ? Boolean(prev.stages[s.id]) : Boolean(autoMap[s.id]);
+          });
+          delete prev.tier_id;
+          state.config.item_overrides[eng] = { ...prev, mode: "stage_select", stages: stMap };
         } else {
-          state.config.item_overrides[eng] = {
-            ...prev,
-            mode,
-            tier_id: prev.tier_id || (getSortedTiers()[1] || getSortedTiers()[0] || {}).id || "",
-          };
+          delete prev.stages;
+          delete prev.min_tier_id;
+          delete prev.tier_id;
+          state.config.item_overrides[eng] = { ...prev, mode };
         }
+        scheduleAutoSave();
+        renderMarketTable();
+        applyReadOnlyLock();
+      } else if (e.target.dataset.itemFloorTier) {
+        const eng = e.target.dataset.itemFloorTier;
+        const allStages = getConfiguredStages();
+        const stInfo = getMarketItemStageState(eng, allStages);
+        const prev = { ...(state.config.item_overrides[eng] || {}) };
+        const nextOv = { ...prev, mode: "stage_select", stages: { ...stInfo.stages } };
+        delete nextOv.tier_id;
+        if (e.target.value) {
+          nextOv.min_tier_id = e.target.value;
+        } else {
+          delete nextOv.min_tier_id;
+        }
+        state.config.item_overrides[eng] = nextOv;
+        cleanupMarketOverride(eng);
         scheduleAutoSave();
         renderMarketTable();
         applyReadOnlyLock();
@@ -3370,8 +4483,20 @@
         state.config.item_overrides[eng] = prev;
         cleanupMarketOverride(eng);
         scheduleAutoSave();
-        renderMarketTable();
-        applyReadOnlyLock();
+        // Fast in-place sound class & play-button update
+        const sel = e.target;
+        const isMuted = val === "__none__";
+        const isCustom = val !== "__auto__";
+        sel.classList.toggle("sound-muted-override", isCustom && isMuted);
+        sel.classList.toggle("sound-custom-override", isCustom && !isMuted);
+        if (window.KaKaSelect) window.KaKaSelect.syncOne(sel);
+        const effSound = val === "__auto__" ? sel.dataset.autoSound || "" : val === "__none__" ? "" : val;
+        const cell = sel.closest(".market-media-cell");
+        const playBtn = cell && cell.querySelector("[data-play-sound]");
+        if (playBtn) {
+          playBtn.dataset.playSound = effSound;
+          playBtn.disabled = !effSound;
+        }
       }
     });
 
@@ -3533,19 +4658,35 @@
           rule[f] = e.target.value;
         }
         scheduleAutoSave();
-        if (f === "price_mode" || f === "sound_file") renderRulesTable();
+        if (f === "price_mode") {
+          renderRulesTable();
+        } else if (f === "sound_file") {
+          const playBtn = tr.querySelector("[data-play-sound]");
+          if (playBtn) {
+            playBtn.dataset.playSound = rule.sound_file || "";
+          }
+        }
       }
     });
 
     $("rulesTableBody").addEventListener("click", (e) => {
       const pill = e.target.closest("[data-rule-stage]");
       if (pill) {
+        if (state.serverStopped || pill.disabled) return;
         const rule = state.config.rules.find((r) => r.id === pill.dataset.ruleStage);
         if (!rule) return;
+        const sid = pill.dataset.stageId;
         rule.stage_actions = rule.stage_actions || {};
-        rule.stage_actions[pill.dataset.stageId] = rule.stage_actions[pill.dataset.stageId] === "Show" ? "Hide" : "Show";
+        const nextAct = rule.stage_actions[sid] === "Show" ? "Hide" : "Show";
+        rule.stage_actions[sid] = nextAct;
         scheduleAutoSave();
-        renderRulesTable();
+        // Fast O(1) in-place pill update
+        pill.classList.toggle("on", nextAct === "Show");
+        pill.classList.toggle("off", nextAct !== "Show");
+        const stObj = getConfiguredStages().find((s) => s.id === sid);
+        if (stObj) {
+          pill.title = buildRuleStagePillTitle(rule, stObj, nextAct);
+        }
         return;
       }
       const minimapBtn = e.target.closest("[data-rule-minimap]");
@@ -3869,25 +5010,158 @@
       renderSettings();
     });
 
+    // Stage Management CRUD & Batch Operations
+    if ($("chkAllStages")) {
+      $("chkAllStages").addEventListener("change", (e) => {
+        if (state.serverStopped) return;
+        const stagesArr = getConfiguredStages();
+        if (e.target.checked) {
+          stagesArr.forEach((s) => state.selectedStages.add(s.id));
+        } else {
+          state.selectedStages.clear();
+        }
+        renderSettings();
+        applyReadOnlyLock();
+      });
+    }
+    if ($("btnBulkStageClear")) {
+      $("btnBulkStageClear").addEventListener("click", () => {
+        state.selectedStages.clear();
+        renderSettings();
+        applyReadOnlyLock();
+      });
+    }
+    if ($("btnBulkStageEnable")) {
+      $("btnBulkStageEnable").addEventListener("click", () => {
+        if (state.serverStopped || !state.selectedStages.size) return;
+        let n = 0;
+        getConfiguredStages().forEach((s) => {
+          if (state.selectedStages.has(s.id)) {
+            s.enabled = true;
+            n++;
+          }
+        });
+        scheduleAutoSave();
+        renderSettings();
+        applyReadOnlyLock();
+        showToast(t("toastBulkStagesEnabled", { n }), "success", 4500);
+      });
+    }
+    if ($("btnBulkStageDisable")) {
+      $("btnBulkStageDisable").addEventListener("click", () => {
+        if (state.serverStopped || !state.selectedStages.size) return;
+        let n = 0;
+        getConfiguredStages().forEach((s) => {
+          if (state.selectedStages.has(s.id)) {
+            s.enabled = false;
+            n++;
+          }
+        });
+        scheduleAutoSave();
+        renderSettings();
+        applyReadOnlyLock();
+        showToast(t("toastBulkStagesDisabled", { n }), "success", 4500);
+      });
+    }
+    if ($("btnBulkStageDelete")) {
+      $("btnBulkStageDelete").addEventListener("click", () => {
+        if (state.serverStopped || !state.selectedStages.size) return;
+        const stagesArr = getConfiguredStages();
+        const customIds = stagesArr.filter((s) => state.selectedStages.has(s.id) && s.is_custom).map((s) => s.id);
+        if (!customIds.length) {
+          showToast(t("toastNoCustomStageSelected"), "warn", 5000);
+          return;
+        }
+        openConfirmDialog(
+          t("confirmBulkDeleteStagesTitle"),
+          t("confirmBulkDeleteStagesBody", { n: customIds.length }),
+          t("btnConfirmDelete"),
+          async () => {
+            try {
+              await saveConfigNow();
+              const res = await apiRequest("/api/stages/batch-delete", {
+                method: "POST",
+                body: JSON.stringify({ stage_ids: Array.from(state.selectedStages), config: state.config }),
+              });
+              if (res.config) state.config = res.config;
+              state.selectedStages.clear();
+              renderAll();
+              const delN = (res.deleted_ids || []).length;
+              const skipN = (res.skipped_builtin || []).length;
+              showToast(
+                skipN > 0
+                  ? t("toastBulkStagesDeletedSkip", { n: delN, skip: skipN })
+                  : t("toastBulkStagesDeleted", { n: delN }),
+                "success",
+                6000,
+                true
+              );
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          }
+        );
+      });
+    }
+
     $("stagesList").addEventListener("change", (e) => {
+      if (e.target.dataset.stageBulkChk) {
+        if (state.serverStopped) return;
+        const sid = e.target.dataset.stageBulkChk;
+        if (e.target.checked) state.selectedStages.add(sid);
+        else state.selectedStages.delete(sid);
+        const rowEl = e.target.closest(".stage-row");
+        if (rowEl) rowEl.classList.toggle("row-selected", e.target.checked);
+        updateStagesBulkBarUI();
+        return;
+      }
       const row = e.target.closest("[data-stage-idx]");
       if (!row) return;
       const stage = state.config.stages[Number(row.dataset.stageIdx)];
       if (!stage) return;
       if (e.target.dataset.stageCheck) {
         stage[e.target.dataset.stageCheck] = e.target.checked;
-        if (e.target.dataset.stageCheck === "hide_below_min") {
-          renderSettings();
-          applyReadOnlyLock();
-        }
+        scheduleAutoSave();
       } else if (e.target.dataset.stageField) {
         const f = e.target.dataset.stageField;
-        stage[f] = f === "min_price" ? Number(e.target.value) : e.target.value;
+        const val = String(e.target.value || "").trim();
+        if (f === "name_zh" || f === "name_en") {
+          if (!val) {
+            e.target.value = stage[f] || "";
+            return;
+          }
+          stage[f] = val;
+          if (stage.is_custom && f === "name_zh") {
+            const safe = val.replace(/[<>:"/\\|?*\x00-\x1f]+/g, "_").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 32) || "自定义阶段";
+            stage.filename = `卡卡过滤[${stage.order}].${safe}.filter`;
+            const fileEl = row.querySelector(".stage-title-file");
+            if (fileEl) fileEl.textContent = stage.filename;
+          }
+          scheduleAutoSave();
+          renderMarketCutoffSidebar();
+          renderMarketTable();
+          renderRulesTable();
+          populateBulkBarOptions();
+        } else if (f === "short_label") {
+          stage.short_label = val.slice(0, 2);
+          scheduleAutoSave();
+          renderMarketTable();
+          renderRulesTable();
+          populateBulkBarOptions();
+        } else {
+          stage[f] = val;
+          scheduleAutoSave();
+        }
       }
-      scheduleAutoSave();
     });
 
     $("stagesList").addEventListener("click", async (e) => {
+      const cloneBtn = e.target.closest("[data-stage-clone]");
+      if (cloneBtn) {
+        if (state.serverStopped) return;
+        openNewStageModal(cloneBtn.dataset.stageClone);
+        return;
+      }
       const delBtn = e.target.closest("[data-stage-del]");
       if (delBtn) {
         if (state.serverStopped) return;
@@ -3939,22 +5213,13 @@
 
     // New Custom Stage Modal
     const btnAddStageEl = $("btnAddStage");
-    if (btnAddStageEl) btnAddStageEl.addEventListener("click", openNewStageModal);
+    if (btnAddStageEl) btnAddStageEl.addEventListener("click", () => openNewStageModal());
     $("newStageModalClose").addEventListener("click", closeNewStageModal);
     $("newStageCancel").addEventListener("click", closeNewStageModal);
     $("newStageModal").addEventListener("click", (e) => {
       if (e.target === $("newStageModal")) closeNewStageModal();
     });
     $("newStageNameInput").addEventListener("input", updateNewStageFilenamePreview);
-    $("newStageTemplateSelect").addEventListener("change", () => {
-      const tpl = getConfiguredStages().find((s) => s.id === $("newStageTemplateSelect").value);
-      if (tpl) {
-        $("newStageMinPrice").value = String(tpl.min_price ?? 0);
-        $("newStageMinUnit").value = tpl.min_price_unit || "e";
-        $("newStageHideBelow").checked = Boolean(tpl.hide_below_min);
-        if (window.KaKaSelect) window.KaKaSelect.sync($("newStageModal"));
-      }
-    });
     $("newStageOk").addEventListener("click", async () => {
       if (state.serverStopped) return;
       const name = ($("newStageNameInput").value || "").trim();
@@ -3965,9 +5230,6 @@
       }
       const shortLabel = ($("newStageShortInput").value || "").trim();
       const tplId = $("newStageTemplateSelect").value || (getConfiguredStages()[0] && getConfiguredStages()[0].id) || "endgame";
-      const minPrice = Number($("newStageMinPrice").value || 0);
-      const minUnit = $("newStageMinUnit").value || "e";
-      const hideBelow = Boolean($("newStageHideBelow").checked);
       try {
         await saveConfigNow();
         const res = await apiRequest("/api/stages/create", {
@@ -3976,9 +5238,6 @@
             name,
             short_label: shortLabel,
             template_stage_id: tplId,
-            min_price: Number.isNaN(minPrice) ? 0 : minPrice,
-            min_price_unit: minUnit,
-            hide_below_min: hideBelow,
             config: state.config,
           }),
         });
@@ -4419,7 +5678,7 @@
     const fullClasses = getFullClassCatalog();
 
     state.condBuilderRows = parseRuleToConditionRows(rule);
-    if (!state.condBuilderRows.length) {
+    if (!state.condBuilderRows.length && isNew) {
       state.condBuilderRows = [createDefaultCondRow("BaseType", "AND")];
     }
     state.condBuilderInitialSig = JSON.stringify(state.condBuilderRows.filter(isCondRowNonEmpty));
@@ -4499,7 +5758,9 @@
       const latestCatMap = new Map(buildKnownBaseTypeCatalog().map((c) => [c.en, c]));
       const branches = splitRowsIntoOrBranches(state.condBuilderRows);
       if (!branches.length) {
-        box.innerHTML = `<span style="color:var(--text-muted);">${escapeHtml(t("condPreviewEmpty"))}</span>`;
+        box.innerHTML = `<span style="color:var(--text-muted);">${escapeHtml(
+          isNew ? t("condPreviewEmpty") : t("condGlobalUnconditionalHint")
+        )}</span>`;
         return;
       }
       const andWord = ` <strong>${escapeHtml(t("condLogicAnd"))}</strong> `;
@@ -5086,7 +6347,7 @@
     el.textContent = t("newStageFilePreviewFmt", { filename: `卡卡过滤[${nextOrder}].${safeName}.filter` });
   }
 
-  function openNewStageModal() {
+  function openNewStageModal(presetTemplateId = "") {
     if (state.serverStopped) return;
     const stagesArr = getConfiguredStages();
     const maxStages = (state.dropdowns && state.dropdowns.max_stages) || 10;
@@ -5100,17 +6361,12 @@
     tplSel.innerHTML = stagesArr
       .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(`${s.order}. ${getStageDisplayName(s)} (${s.filename})`)}</option>`)
       .join("");
-    // Default template to 'mf' or last stage
-    const defTpl = stagesArr.find((s) => s.id === "mf") || stagesArr[stagesArr.length - 1];
+    const defTpl =
+      (presetTemplateId && stagesArr.find((s) => s.id === presetTemplateId)) ||
+      stagesArr.find((s) => s.id === "mf") ||
+      stagesArr[stagesArr.length - 1];
     if (defTpl) {
       tplSel.value = defTpl.id;
-      $("newStageMinPrice").value = String(defTpl.min_price ?? 0);
-      $("newStageMinUnit").innerHTML = buildUnitOptionsHtml(defTpl.min_price_unit || "e");
-      $("newStageHideBelow").checked = Boolean(defTpl.hide_below_min);
-    } else {
-      $("newStageMinPrice").value = "0";
-      $("newStageMinUnit").innerHTML = buildUnitOptionsHtml("e");
-      $("newStageHideBelow").checked = false;
     }
     updateNewStageFilenamePreview();
     $("newStageModal").classList.remove("hidden");
@@ -5161,13 +6417,7 @@
         state.dropdowns.available_leagues = intlH.available_leagues;
       }
       renderAll();
-      const discNew =
-        Number(((state.prices && state.prices.discovery) || {}).new_market_count || 0) +
-        Number(((state.prices && state.prices.discovery) || {}).new_tablet_count || 0);
-      let updMsg =
-        discNew > 0
-          ? t("toastUpdatedWithNew", { items: state.prices.item_count || 0, newN: discNew, n: res.generation.files.length })
-          : t("toastUpdated", { items: state.prices.item_count || 0, n: res.generation.files.length });
+      let updMsg = t("toastUpdated", { items: state.prices.item_count || 0, n: res.generation.files.length });
       const sfx = (res.generation && res.generation.sound_sync) || {};
       const addedSfx = Number(sfx.added || 0);
       const replacedSfx = Number(sfx.replaced || 0);
@@ -5312,15 +6562,21 @@
       state.soundFiles = data.sound_files || [];
       state.categoryDefaultSounds = data.category_default_sounds || {};
       state.valueTieredVoiceCategories = new Set(data.value_tiered_voice_categories || []);
+      state.knownItemSounds = data.known_item_sounds || {};
       state.detectedDirs = data.detected_dirs || [];
       state.resolvedOutputDir = data.resolved_output_dir || "";
       state.licenseText = data.license_text || "";
       if (!localStorage.getItem("kaka_lang") && state.config.language) {
         state.lang = state.config.language;
       }
+      if (window.KaKaSelect && window.KaKaSelect.setLazyProvider) {
+        window.KaKaSelect.setLazyProvider(hydrateLazySelectOptions);
+      }
+      window.addEventListener("resize", syncTableStickyHeaderHeight);
       bindEvents();
       renderAll();
       initColumnResizers();
+      syncTableStickyHeaderHeight();
       startCooldownTicker();
       // Optional URL query deep-link (?tab=colors / ?subview=rules / ?subview=stages)
       const params = new URLSearchParams(window.location.search);

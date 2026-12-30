@@ -66,12 +66,11 @@
               <span class="seg-count" id="countRules">0</span>
             </button>
             <button class="seg-btn" data-subview="stages" type="button" data-i18n-title="tipSubStages">
-              <span data-i18n="subStages">阶段过滤门槛</span>
+              <span data-i18n="subStages">过滤阶段</span>
               <span class="seg-count" id="countStages">5</span>
             </button>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <div id="discoveryBadges" class="discovery-badges"></div>
             <div class="count-label" id="workbenchMeta">—</div>
           </div>
         </div>
@@ -86,42 +85,85 @@
             <select id="marketOverrideFilter" class="select" data-i18n-title="tipOverrideFilter"></select>
             <div class="toolbar-right">
               <span class="count-label" id="marketFilterMeta"></span>
+              <button id="btnToggleCutoffSidebar" class="btn btn-sm" type="button" data-i18n="btnHideCutoffSidebar" data-i18n-title="tipToggleCutoffSidebar">收起门槛栏</button>
+              <button id="btnToggleMarketGroups" class="btn btn-sm" type="button" data-i18n="btnExpandAllGroups" data-i18n-title="tipToggleGroups">全部展开</button>
               <button id="btnRefreshMarketPrices" class="btn btn-sm btn-create js-refresh-prices" type="button" data-i18n="btnRefreshPrices" data-i18n-title="tipRefreshPrices">刷新价格</button>
             </div>
           </div>
-          <div id="marketBulkBar" class="bulk-bar hidden">
-            <span class="bulk-count" id="marketBulkCount">已选 0 项</span>
-            <span class="bulk-sep"></span>
-            <div class="bulk-group">
-              <label class="bulk-label" data-i18n="bulkOverrideLabel">批量过滤控制：</label>
-              <select id="bulkMarketMode" class="select select-sm" data-i18n-title="tipItemOverride"></select>
-              <span id="bulkMarketTierWrap" class="hidden"><select id="bulkMarketTier" class="select select-sm" data-i18n-title="tipTierFilter"></select></span>
-              <button id="btnBulkMarketApply" class="btn btn-sm btn-primary" type="button" data-i18n="btnBulkApply" data-i18n-title="tipBulkOverrideApply">应用</button>
+          <div class="market-split-layout">
+            <aside id="marketCutoffSidebar" class="market-cutoff-sidebar">
+              <div class="mcb-sidebar-head">
+                <span class="mcb-sidebar-title" data-i18n="cutoffSidebarTitle">价格过滤门槛</span>
+                <span class="mcb-live-badge" data-i18n="cutoffLiveBadge">实时生效</span>
+              </div>
+              <p class="mcb-sidebar-desc" data-i18n="cutoffSidebarDesc">低于门槛的通货材料会在对应阶段自动隐藏，涨过门槛自动显示；填 0 表示全部显示。</p>
+              <div class="mcb-section-label" data-i18n="cutoffStagesHeading">各阶段统一门槛</div>
+              <div id="marketCutoffStageList" class="mcb-stage-list"></div>
+              <div class="mcb-guide-box">
+                <div class="mcb-guide-title" data-i18n="cutoffGuideTitle">使用说明</div>
+                <ul class="mcb-guide-list">
+                  <li data-i18n="cutoffGuideItem1">改数字立即生效，低于门槛的通货/材料自动隐藏，涨过门槛自动显示；填 0 表示该阶段全显（碎片成堆掉落自动保留）。</li>
+                  <li data-i18n="cutoffGuideItem2">点各阶段下方的「详情」可筛选查看该阶段已隐藏/已显示的全部物品，并直接修改开关（「纯价格」阶段强制仅按门槛过滤通货，不开放通货单品开关，但装备规则可自由配置）。</li>
+                  <li data-i18n="cutoffGuideItem3">直接点右侧某行的阶段胶囊会切为「手动固定」（点 ↺ 恢复跟门槛）；想整类控制可勾分类复选框后用顶部「批量显示 / 批量隐藏」。</li>
+                </ul>
+              </div>
+            </aside>
+            <div class="market-table-pane">
+              <div id="marketStageDetailBar" class="stage-detail-bar hidden">
+                <div class="sdb-left">
+                  <span class="sdb-title" id="sdbStageTitle"></span>
+                  <span class="sdb-meta" id="sdbStageMeta"></span>
+                  <span class="sdb-strict-tag hidden" id="sdbStrictTag" data-i18n="sdbStrictTagText">纯价格模式 · 通货强制按门槛（不可单品开关）</span>
+                </div>
+                <div class="sdb-tabs" role="tablist">
+                  <button type="button" class="sdb-tab" data-sdb-view="hidden" id="sdbTabHidden"></button>
+                  <button type="button" class="sdb-tab" data-sdb-view="shown" id="sdbTabShown"></button>
+                  <button type="button" class="sdb-tab" data-sdb-view="all" id="sdbTabAll"></button>
+                </div>
+                <button type="button" class="btn btn-sm btn-ghost" id="btnCloseStageDetail" data-i18n="btnCloseStageDetail">返回全部视图 ✕</button>
+              </div>
+              <div id="marketBulkBar" class="bulk-bar hidden">
+                <span class="bulk-count" id="marketBulkCount">已选 0 项</span>
+                <span class="bulk-sep"></span>
+                <div class="bulk-group">
+                  <label class="bulk-label" data-i18n="bulkStageMultiLabel">批量阶段：</label>
+                  <div id="bulkMarketStagePills" class="bulk-stage-pills" data-i18n-title="tipBulkMarketStagePills"></div>
+                  <button id="btnBulkMarketStageShow" class="btn btn-sm btn-create" type="button" data-i18n="btnBulkStageShow" data-i18n-title="tipBulkStageShow">批量显示</button>
+                  <button id="btnBulkMarketStageHide" class="btn btn-sm btn-danger-text" type="button" data-i18n="btnBulkStageHide" data-i18n-title="tipBulkStageHide">批量隐藏</button>
+                  <button id="btnBulkMarketResetAuto" class="btn btn-sm" type="button" data-i18n="btnBulkResetAuto" data-i18n-title="tipBulkResetAuto">恢复跟门槛</button>
+                </div>
+                <span class="bulk-sep"></span>
+                <div class="bulk-group">
+                  <label class="bulk-label" data-i18n="bulkFloorLabel">保底外观：</label>
+                  <select id="bulkMarketFloor" class="select select-sm" data-i18n-title="tipMarketFloorTier"></select>
+                  <button id="btnBulkMarketFloor" class="btn btn-sm" type="button" data-i18n="btnBulkApplyFloor" data-i18n-title="tipBulkMarketFloor">改外观</button>
+                </div>
+                <span class="bulk-sep"></span>
+                <div class="bulk-group">
+                  <select id="bulkMarketSound" class="select select-sm" style="max-width:170px;" data-i18n-title="tipBulkMarketSound"></select>
+                  <button id="btnBulkMarketSound" class="btn btn-sm" type="button" data-i18n="btnBulkApplySound" data-i18n-title="tipBulkMarketSound">改音效</button>
+                  <button id="btnBulkMarketMinimap" class="btn btn-sm" type="button" data-i18n="btnBulkApplyIcon" data-i18n-title="tipBulkMarketMinimap">改图标</button>
+                </div>
+                <button id="btnBulkMarketClear" class="btn btn-sm btn-ghost" type="button" data-i18n="btnBulkClear" data-i18n-title="tipBulkClear">取消勾选</button>
+              </div>
+              <div class="table-scrollbox">
+                <table class="data-table resizable-table">
+                  <thead>
+                    <tr>
+                      <th class="col-chk" style="width: 36px;"><input type="checkbox" id="chkAllMarket" class="bulk-chk" data-i18n-title="tipSelectAllVisible" /></th>
+                      <th class="col-idx" style="width: 46px;" data-i18n="colIndex">序号</th>
+                      <th style="width: 225px;" data-i18n="colItem">物品</th>
+                      <th style="width: 125px;" data-i18n="colLivePrice" data-i18n-title="tipColLivePrice">参考价</th>
+                      <th style="width: 215px;" data-i18n="colAutoTier" data-i18n-title="tipColAutoTier">档位</th>
+                      <th style="width: 280px;" data-i18n="colStageToggles" data-i18n-title="tipMarketStageCol">阶段显示</th>
+                      <th style="width: 265px;" data-i18n="colMarketSoundMinimap" data-i18n-title="tipColMarketSoundMinimap">语音与小地图</th>
+                      <th style="width: 180px;" data-i18n="colMarketFloor" data-i18n-title="tipColMarketFloor">保底外观</th>
+                    </tr>
+                  </thead>
+                  <tbody id="marketTableBody"></tbody>
+                </table>
+              </div>
             </div>
-            <span class="bulk-sep"></span>
-            <div class="bulk-group">
-              <select id="bulkMarketSound" class="select select-sm" style="max-width:170px;" data-i18n-title="tipBulkMarketSound"></select>
-              <button id="btnBulkMarketSound" class="btn btn-sm" type="button" data-i18n="btnBulkApplySound" data-i18n-title="tipBulkMarketSound">改音效</button>
-              <button id="btnBulkMarketMinimap" class="btn btn-sm" type="button" data-i18n="btnBulkApplyIcon" data-i18n-title="tipBulkMarketMinimap">改图标</button>
-            </div>
-            <button id="btnBulkMarketClear" class="btn btn-sm btn-ghost" type="button" data-i18n="btnBulkClear" data-i18n-title="tipBulkClear">取消勾选</button>
-          </div>
-          <div class="table-scrollbox">
-            <table class="data-table resizable-table">
-              <thead>
-                <tr>
-                  <th class="col-chk" style="width: 36px;"><input type="checkbox" id="chkAllMarket" class="bulk-chk" data-i18n-title="tipSelectAllVisible" /></th>
-                  <th class="col-idx" style="width: 48px;" data-i18n="colIndex">序号</th>
-                  <th style="width: 240px;" data-i18n="colItem">物品</th>
-                  <th style="width: 115px;" data-i18n="colCategory" data-i18n-title="tipCategoryFilter">分类</th>
-                  <th style="width: 155px;" data-i18n="colLivePrice" data-i18n-title="tipColLivePrice">参考价</th>
-                  <th style="width: 195px;" data-i18n="colAutoTier" data-i18n-title="tipColAutoTier">档位</th>
-                  <th style="width: 265px;" data-i18n="colMarketSoundMinimap" data-i18n-title="tipColMarketSoundMinimap">语音与小地图</th>
-                  <th style="width: 240px;" data-i18n="colItemOverride" data-i18n-title="tipItemOverride">过滤控制</th>
-                </tr>
-              </thead>
-              <tbody id="marketTableBody"></tbody>
-            </table>
           </div>
         </div>
 
@@ -134,6 +176,7 @@
             <select id="tabletOverrideFilter" class="select" data-i18n-title="tipOverrideFilter"></select>
             <div class="toolbar-right">
               <span class="count-label" id="tabletFilterMeta"></span>
+              <button id="btnToggleTabletGroups" class="btn btn-sm" type="button" data-i18n="btnExpandAllGroups" data-i18n-title="tipToggleGroups">全部展开</button>
               <button id="btnRefreshTabletPrices" class="btn btn-sm btn-create js-refresh-prices" type="button" data-i18n="btnRefreshPrices" data-i18n-title="tipRefreshPrices">刷新价格</button>
             </div>
           </div>
@@ -156,8 +199,8 @@
                   <th style="width: 310px;" data-i18n="colTabletName">名称 / 词缀</th>
                   <th style="width: 135px;" data-i18n="colTabletBase">底材</th>
                   <th style="width: 165px;" data-i18n="colLivePrice" data-i18n-title="tipColLivePrice">参考价</th>
-                  <th style="width: 205px;" data-i18n="colAutoTier" data-i18n-title="tipColAutoTier">档位</th>
-                  <th style="width: 255px;" data-i18n="colItemOverride" data-i18n-title="tipItemOverride">过滤控制</th>
+                  <th style="width: 230px;" data-i18n="colAutoTier" data-i18n-title="tipColAutoTier">档位</th>
+                  <th style="width: 270px;" data-i18n="colItemOverride" data-i18n-title="tipItemOverride">过滤控制</th>
                 </tr>
               </thead>
               <tbody id="tabletsTableBody"></tbody>
@@ -174,6 +217,7 @@
             <div class="toolbar-right">
               <span class="count-label" id="ruleFilterMeta"></span>
               <span class="priority-hint-pill" data-i18n="rulePriorityInlineHint" data-i18n-title="tipRulePriority">序号越靠上越优先</span>
+              <button id="btnToggleRuleGroups" class="btn btn-sm" type="button" data-i18n="btnExpandAllGroups" data-i18n-title="tipToggleGroups">全部展开</button>
               <input type="file" id="filterFileInput" accept=".filter,.txt" hidden />
               <button id="btnSyncBaseItems" class="btn btn-sm" type="button" data-i18n="btnSyncBaseItems" data-i18n-title="tipSyncBaseItems">同步物品库</button>
               <button id="btnImportFilter" class="btn btn-sm" type="button" data-i18n="btnImportFilter" data-i18n-title="tipImportFilter">导入 .filter</button>
@@ -234,18 +278,30 @@
           </div>
         </div>
 
-        <!-- Subview 1D: Dynamic Filter Stages & Cutoffs (up to 10) -->
+        <!-- Subview 1D: Pure Filter Stage Management (CRUD + Batch Operations) -->
         <div id="subview-stages" class="subview">
           <div class="panel-scrollbox">
             <div class="settings-layout">
               <div class="settings-section">
                 <div class="settings-section-head">
-                  <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
-                    <h3 data-i18n="settingsStagesTitle" data-i18n-title="tipStagesTitle">过滤阶段与门槛</h3>
-                    <span id="stagesLimitHint"></span>
+                  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                    <label class="checkbox-label" data-i18n-title="tipSelectAllStages">
+                      <input type="checkbox" id="chkAllStages" class="bulk-chk" />
+                    </label>
+                    <h3 data-i18n="settingsStagesTitle" data-i18n-title="tipStagesTitle">过滤阶段管理</h3>
+                    <span id="stagesLimitHint" class="count-label"></span>
                   </div>
-                  <button id="btnAddStage" class="btn btn-sm btn-create" type="button" data-i18n="btnAddStage" data-i18n-title="tipAddStage">新建阶段</button>
+                  <button id="btnAddStage" class="btn btn-sm btn-create" type="button" data-i18n="btnAddStage" data-i18n-title="tipAddStage">+ 新建阶段</button>
                 </div>
+                <div id="stagesBulkBar" class="bulk-bar hidden" style="margin-bottom:8px;">
+                  <span class="bulk-count" id="stagesBulkCount">已选 0 个阶段</span>
+                  <span class="bulk-sep"></span>
+                  <button id="btnBulkStageEnable" class="btn btn-sm btn-primary" type="button" data-i18n="btnBulkStageEnable">批量启用</button>
+                  <button id="btnBulkStageDisable" class="btn btn-sm" type="button" data-i18n="btnBulkStageDisable">批量禁用</button>
+                  <button id="btnBulkStageDelete" class="btn btn-sm btn-danger-text" type="button" data-i18n="btnBulkDelete">批量删除</button>
+                  <button id="btnBulkStageClear" class="btn btn-sm btn-ghost" type="button" data-i18n="btnBulkClear">取消勾选</button>
+                </div>
+                <div class="resolved-line" style="margin:0 0 10px;" data-i18n="stagesManageHint">此处管理过滤阶段的增删、重命名、简称、备注与批量启停（最多 10 个阶段）；各阶段与各分类的价格过滤门槛已统一整合到「通货与材料」页。</div>
                 <div id="stagesList" class="stage-rows"></div>
               </div>
             </div>
@@ -439,19 +495,8 @@
           <input id="newStageShortInput" class="input" style="width:120px;" type="text" maxlength="2" data-i18n-placeholder="phNewStageShort" placeholder="例如：攻" />
         </div>
         <div class="ctrl">
-          <label data-i18n="lblNewStageTemplate">初始规则模板（复制该阶段的全部规则开关与门槛）</label>
+          <label data-i18n="lblNewStageTemplate">初始规则模板（复制该阶段的全部规则开关）</label>
           <select id="newStageTemplateSelect" class="select"></select>
-        </div>
-        <div class="ctrl">
-          <label data-i18n="lblNewStageCutoff">初始价格过滤门槛</label>
-          <div class="inline-pair">
-            <input id="newStageMinPrice" class="input" style="width:90px;" type="number" step="0.1" min="0" value="0" />
-            <select id="newStageMinUnit" class="select" style="width:110px;"></select>
-            <label class="checkbox-label" style="margin-left:6px;">
-              <input id="newStageHideBelow" type="checkbox" />
-              <span data-i18n="lblHideBelow">低于隐藏</span>
-            </label>
-          </div>
         </div>
         <div class="resolved-line" id="newStageFilenamePreview" style="margin-top:0;"></div>
       </div>
