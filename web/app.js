@@ -604,10 +604,10 @@
       if (exactStripped) return exactStripped;
     }
     if (!allowSubstring) return "";
-    const nameLower = name.toLowerCase();
+    const targetLower = (stripped || name).toLowerCase();
     const entries = idx.subEntries;
     for (let i = 0; i < entries.length; i++) {
-      if (nameLower.includes(entries[i].stemLower)) {
+      if (targetLower.endsWith(entries[i].stemLower)) {
         return entries[i].fname;
       }
     }
@@ -669,15 +669,96 @@
     return patterns;
   }
 
+  const RUNE_UNIQUE_BASETYPES = new Set([
+    "Serle's Triumph",
+    "Cadigan's Epiphany",
+    "Astrid's Creativity",
+    "Emergent Vigour",
+    "Emergent Possibility",
+    "Emergent Protection",
+    "Emergent Instinct",
+    "Uhtred's Sidereus",
+    "Kolr's Hunt",
+    "Vorana's Carnage",
+    "Thrud's Might",
+    "Medved's Tending",
+    "Katla's Gloom",
+    "Aldur's Legacy",
+    "Passion of Aldur",
+    "Breath of Aldur",
+    "Ire of Aldur",
+    "Betrayal of Aldur",
+  ]);
+
+  function inferVoiceCategory(item) {
+    const eng = String((item && item.engname) || "").trim();
+    const low = eng.toLowerCase();
+    const cat = String((item && item.category) || "").trim();
+
+    if (low.includes("catalyst")) return "催化剂";
+    if (low.includes("wombgift")) return "孕育赠礼";
+    if (low === "verisium") return "通货仓库";
+    if (low.includes("verisium") || low.includes("alloy")) return "合金通货";
+    if (low.includes("starlit ore")) return "星辉矿石";
+    if (low.includes("crest of the")) return "先驱徽记";
+    if (low.startsWith("thaumaturgic flux")) return "秘术溶剂";
+    if (low.endsWith(" flux")) return "溶剂";
+    if (low.includes("liquid ")) return "液化情感";
+    if (low.includes("essence")) return "精华";
+    if (low.startsWith("omen of ") || low.includes("'s saga")) return "预兆";
+    if (low.includes("soul core")) return "灵核";
+    if (low.includes("thesis")) return "圣典";
+    if ((low.includes("idol") && eng !== "Idol of Estazunti") || low.startsWith("carved ")) return "雕像";
+    if (low.includes("gaze")) return "凝视";
+    if (low.includes("raven-touched")) return "渡鸦之触";
+    if (low.includes("rune") || RUNE_UNIQUE_BASETYPES.has(eng) || cat === "符文") return "符文";
+    if (eng === "Sacred Bloom") return "灵核";
+    if (
+      [
+        "Simulacrum",
+        "Simulacrum Splinter",
+        "Breachstone",
+        "Breach Splinter",
+        "Breachlord Sac",
+        "Kulemak's Invitation",
+        "Raven's Reflection",
+        "Shattered Triskelion",
+        "The Triskelion Reforged",
+        "Sevira's First Signet",
+        "Sevira's Second Signet",
+        "Sevira's Third Signet",
+        "Petition Splinter",
+        "An Audience with the King",
+        "Call of the Shadows",
+        "Head of the King",
+        "Expedition Logbook",
+      ].includes(eng)
+    ) {
+      return "地图碎片";
+    }
+    if (cat === "宝石" || cat === "血脉辅助宝石") return "血脉辅助宝石";
+    if (cat === "深渊" || cat === "深渊通货") return "深渊通货";
+    if (cat === "征服者" || cat === "征服者通货") return "征服者通货";
+    if (cat === "阿兹里神庙" || cat === "神庙通货") return "神庙通货";
+    if (cat === "碎片" || cat === "地图碎片") return "地图碎片";
+    if (cat === "未切割的宝石" || cat === "技能宝石") return "技能宝石";
+    if (cat === "通货" || cat === "通货仓库") return "通货仓库";
+    if (cat === "惊悸迷雾") return "液化情感";
+    if (cat === "裂隙") return "催化剂";
+    if (cat === "驱灵仪式") return "预兆";
+    if (cat === "先祖秘藏") return "合金通货";
+    return cat;
+  }
+
   function inferItemClassForSound(item) {
-    const cat = String((item && item.category) || "");
+    const vcat = inferVoiceCategory(item);
     const eng = String((item && item.engname) || "");
-    if (cat === "符文" || cat === "灵核" || cat === "雕像" || cat === "圣典" || cat === "凝视" || cat === "渡鸦之触") {
+    if (vcat === "符文" || vcat === "灵核" || vcat === "雕像" || vcat === "圣典" || vcat === "凝视" || vcat === "渡鸦之触") {
       return "augment";
     }
-    if (cat === "预兆") return "omen";
-    if (cat === "血脉辅助宝石") return "support gems";
-    if (eng.includes("Rune") || eng.includes("Soul Core") || eng.includes("Idol")) return "augment";
+    if (vcat === "预兆") return "omen";
+    if (vcat === "血脉辅助宝石") return "support gems";
+    if (eng.includes("Rune") || eng.includes("Soul Core") || (eng.includes("Idol") && eng !== "Idol of Estazunti")) return "augment";
     return "stackable currency";
   }
 
@@ -724,13 +805,13 @@
       return matchExactSoundByStem(tier.sound_file || "") || normalizeSoundName(tier.sound_file || "");
     }
     const tIdx = tierRank.get(tier.id) ?? 0;
-    const cat = item.category || "";
-    const catSounds = (state.categoryDefaultSounds || {})[cat];
+    const voiceCat = inferVoiceCategory(item);
+    const catSounds = (state.categoryDefaultSounds || {})[voiceCat];
     const voiceLevel = resolveTierVoiceLevel(tier, tIdx);
     const tierCatSound = catSounds
       ? catSounds[voiceLevel] || catSounds.jackpot || catSounds.ultra || catSounds.high || catSounds.mid || catSounds.low || ""
       : "";
-    const isValueTieredCat = state.valueTieredVoiceCategories && state.valueTieredVoiceCategories.has(cat);
+    const isValueTieredCat = state.valueTieredVoiceCategories && state.valueTieredVoiceCategories.has(voiceCat);
 
     // 1. Direct Chinese item-name exact match first (preserves 神圣石/萃取石/神圣之花/破损三耀之火 etc.;
     // skips bare category name inside Track-A so high-priced 星辉矿石 gets 优质/高价/超级/极品星辉矿石)
@@ -741,6 +822,13 @@
       if (!(isValueTieredCat && lowStem && dirStem === lowStem)) {
         return direct;
       }
+    }
+
+    // 1B. Explicit curated single-item sound map (KNOWN_ITEM_SOUNDS) wins over generic Track-A category voice
+    // (e.g. Liquid Verisium -> 卓越维金.mp3 instead of 合金.mp3).
+    const knownHit = (state.knownItemSounds || {})[item.engname];
+    if (knownHit) {
+      return matchExactSoundByStem(knownHit) || normalizeSoundName(knownHit);
     }
 
     // 2. Track-A: Unified 5-tier live-price-driven category voice (极品/超级/高价/优质/基础)
@@ -1476,29 +1564,21 @@
   }
 
   const MARKET_CATEGORY_ORDER = [
-    "通货仓库",
-    "神庙通货",
-    "地图碎片",
-    "先驱徽记",
-    "征服者通货",
+    "通货",
     "精华",
+    "惊悸迷雾",
+    "裂隙",
+    "深渊",
+    "阿兹里神庙",
+    "碎片",
     "符文",
+    "驱灵仪式",
     "灵核",
     "雕像",
-    "预兆",
-    "液化情感",
-    "催化剂",
-    "孕育赠礼",
-    "深渊通货",
-    "血脉辅助宝石",
-    "合金通货",
-    "星辉矿石",
-    "溶剂",
-    "秘术溶剂",
-    "凝视",
-    "圣典",
-    "渡鸦之触",
-    "技能宝石",
+    "未切割的宝石",
+    "先祖秘藏",
+    "宝石",
+    "征服者",
   ];
 
   function getItemPriceExalted(it) {
@@ -1690,7 +1770,13 @@
         <td class="row-idx">${idx + 1}</td>
         <td>
           <div class="item-cell" title="${escapeHtml(hoverName)}">
-            ${it.icon ? `<img class="item-icon" src="${escapeHtml(it.icon)}" loading="lazy" alt="" />` : `<div class="item-icon"></div>`}
+            ${
+              it.icon
+                ? `<img class="item-icon" src="${escapeHtml(it.icon)}"${
+                    it.icon_fallback ? ` data-fallback-src="${escapeHtml(it.icon_fallback)}"` : ""
+                  } referrerpolicy="no-referrer" loading="lazy" alt="" onerror="if(this.dataset.fallbackSrc&&this.src!==this.dataset.fallbackSrc){this.src=this.dataset.fallbackSrc;this.removeAttribute('data-fallback-src');}else{this.style.visibility='hidden';}" />`
+                : `<div class="item-icon"></div>`
+            }
             <div class="item-title">${escapeHtml(displayName)}</div>
           </div>
         </td>

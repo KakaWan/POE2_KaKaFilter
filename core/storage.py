@@ -306,7 +306,7 @@ class KaKaStorage:
 
     def build_default_config(self) -> dict[str, Any]:
         return {
-            "version": 21,
+            "version": 26,
             "language": "zh",
             "api_url": PRICE_API_URL,
             "display_unit": "d",
@@ -1066,8 +1066,97 @@ class KaKaStorage:
             data["version"] = 21
             changed = True
 
-        if changed and int(data.get("version") or 0) < 21:
-            data["version"] = 21
+        # v22 migration (All 15 Lesser Runes -> Campaign-only 10000 without overwriting user edits):
+        if int(data.get("version") or 0) < 22:
+            overrides_v22 = data.get("item_overrides")
+            if isinstance(overrides_v22, dict):
+                lesser_legacy_11100 = {"campaign": True, "endgame": True, "late": True, "speed": False, "mf": False}
+                for eng, def_ov in DEFAULT_MARKET_STAGE_OVERRIDES.items():
+                    if not (eng.startswith("Lesser ") and eng.endswith(" Rune")):
+                        continue
+                    cur = overrides_v22.get(eng)
+                    if cur is None:
+                        overrides_v22[eng] = copy.deepcopy(def_ov)
+                    elif isinstance(cur, dict) and cur.get("mode") == "stage_select":
+                        st_m = cur.get("stages") or {}
+                        if all(bool(st_m.get(k, True)) == v for k, v in lesser_legacy_11100.items()):
+                            cur["stages"] = copy.deepcopy(def_ov["stages"])
+            data["version"] = 22
+            changed = True
+
+        # v23 migration (All 19 Lesser Essences -> 11100 aligning with Jianxin Speed/MF Hide without overwriting user edits):
+        if int(data.get("version") or 0) < 23:
+            overrides_v23 = data.get("item_overrides")
+            if isinstance(overrides_v23, dict):
+                for eng, def_ov in DEFAULT_MARKET_STAGE_OVERRIDES.items():
+                    if eng.startswith("Lesser Essence of ") and eng not in overrides_v23:
+                        overrides_v23[eng] = copy.deepcopy(def_ov)
+            data["version"] = 23
+            changed = True
+
+        # v24 migration (Replace bronze-gold tier_low default with crisp cool slate-ice white so it never
+        # looks golden/divine, while preserving any custom user-chosen tier_low colors):
+        if int(data.get("version") or 0) < 24:
+            for t in data.get("price_tiers") or []:
+                if not isinstance(t, dict) or t.get("id") != "tier_low":
+                    continue
+                if t.get("background_color") in ("56 44 28 242", "24 28 34 215"):
+                    t["text_color"] = "235 244 252"
+                    t["border_color"] = "148 184 214"
+                    t["background_color"] = "32 42 54 240"
+            data["version"] = 24
+            changed = True
+
+        # v25 migration:
+        # 1) All 19 Lesser Essences -> 11000 (Campaign + Endgame only, hide in Late/Speed/MF)
+        #    without overwriting any user-customized stage toggles.
+        # 2) Seed Jianxin-aligned defaults for unpriced static-catalog Runes/Omens (Vision Rune,
+        #    Greater Vision Rune, Omen of Homogenising Coronation/Exaltation, Omen of Corruption)
+        #    only if absent so they don't stay open in Speed/MF due to N/A price.
+        if int(data.get("version") or 0) < 25:
+            overrides_v25 = data.get("item_overrides")
+            if isinstance(overrides_v25, dict):
+                lesser_ess_legacy_11100 = {
+                    "campaign": True,
+                    "endgame": True,
+                    "late": True,
+                    "speed": False,
+                    "mf": False,
+                }
+                for eng, def_ov in DEFAULT_MARKET_STAGE_OVERRIDES.items():
+                    if eng.startswith("Lesser Essence of "):
+                        cur = overrides_v25.get(eng)
+                        if cur is None:
+                            overrides_v25[eng] = copy.deepcopy(def_ov)
+                        elif isinstance(cur, dict) and cur.get("mode") == "stage_select":
+                            st_m = cur.get("stages") or {}
+                            if all(bool(st_m.get(k, True)) == v for k, v in lesser_ess_legacy_11100.items()):
+                                cur["stages"] = copy.deepcopy(def_ov["stages"])
+                    elif eng in (
+                        "Vision Rune",
+                        "Greater Vision Rune",
+                        "Omen of Homogenising Coronation",
+                        "Omen of Homogenising Exaltation",
+                        "Omen of Corruption",
+                    ):
+                        if eng not in overrides_v25:
+                            overrides_v25[eng] = copy.deepcopy(def_ov)
+            data["version"] = 25
+            changed = True
+
+        # v26 migration: seed Thaumaturgic Flux (Level 5..7) stage defaults (11000) without overwriting user edits
+        if int(data.get("version") or 0) < 26:
+            overrides_v26 = data.get("item_overrides")
+            if isinstance(overrides_v26, dict):
+                for lvl in (5, 6, 7):
+                    f_eng = f"Thaumaturgic Flux (Level {lvl})"
+                    if f_eng not in overrides_v26 and f_eng in DEFAULT_MARKET_STAGE_OVERRIDES:
+                        overrides_v26[f_eng] = copy.deepcopy(DEFAULT_MARKET_STAGE_OVERRIDES[f_eng])
+            data["version"] = 26
+            changed = True
+
+        if changed and int(data.get("version") or 0) < 26:
+            data["version"] = 26
         return changed
 
     def load_config(self) -> dict[str, Any]:
@@ -1111,6 +1200,65 @@ class KaKaStorage:
         try:
             data = json.loads(self.price_cache_file.read_text(encoding="utf-8"))
             if isinstance(data, dict):
+                from .intl_fallback import decode_trade2_static_icon
+                from .models import normalize_exchange_category, sort_exchange_categories
+                from .zh_names import translate_item_name_zh
+
+                items = data.get("items")
+                if isinstance(items, list):
+                    base_cat = self.load_base_items_catalog()
+                    cat_cn_lookup = {
+                        str(x.get("en") or "").strip(): str(x.get("zh") or "").strip()
+                        for x in (base_cat.get("items") or [])
+                        if isinstance(x, dict)
+                        and str(x.get("en") or "").strip()
+                        and str(x.get("zh") or "").strip()
+                        and str(x.get("zh") or "").strip() != str(x.get("en") or "").strip()
+                    }
+                    repaired = False
+                    seen_cats: set[str] = set()
+                    for it in items:
+                        if not isinstance(it, dict):
+                            continue
+                        eng = str(it.get("engname") or "").strip()
+                        if not eng:
+                            continue
+                        # 1. Normalize category to exact 15 in-game Currency Exchange tabs
+                        norm_cat = normalize_exchange_category(eng, str(it.get("category") or ""))
+                        if norm_cat and it.get("category") != norm_cat:
+                            it["category"] = norm_cat
+                            repaired = True
+                        if norm_cat:
+                            seen_cats.add(norm_cat)
+                        # 2. Repair broken icon URLs (poe.game.qq.com/gen/image & /Currency/QuestItems/ 404)
+                        cur_ico = str(it.get("icon") or "").strip()
+                        if "/Art/2DItems/Currency/QuestItems/" in cur_ico:
+                            it["icon"] = cur_ico.replace(
+                                "/Art/2DItems/Currency/QuestItems/", "/Art/2DItems/QuestItems/"
+                            )
+                            repaired = True
+                        elif "poe.game.qq.com/gen/image/" in cur_ico:
+                            prim, fb = decode_trade2_static_icon(cur_ico)
+                            if prim and prim != cur_ico:
+                                it["icon"] = prim
+                                if fb:
+                                    it["icon_fallback"] = fb
+                                repaired = True
+                        # 3. Calibrate non-CN-main item names against official CN catalog
+                        if it.get("source") != "poecurrency_cn":
+                            zh_fix = translate_item_name_zh(eng, cn_name_lookup=cat_cn_lookup)
+                            if zh_fix and zh_fix != eng and it.get("item_name") != zh_fix:
+                                it["item_name"] = zh_fix
+                                repaired = True
+                    ordered_cats = sort_exchange_categories(seen_cats)
+                    if ordered_cats and data.get("categories") != ordered_cats:
+                        data["categories"] = ordered_cats
+                        repaired = True
+                    if repaired:
+                        try:
+                            self.save_price_cache(data)
+                        except OSError:
+                            pass
                 return data
         except (OSError, json.JSONDecodeError):
             pass

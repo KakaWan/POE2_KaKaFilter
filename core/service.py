@@ -494,6 +494,14 @@ class KaKaFilterService:
         cn_static_items: list[dict[str, Any]] = []
         cn_static_health: dict[str, Any] = {"status": "skipped", "catalog_count": 0}
         base_catalog = self.storage.load_base_items_catalog()
+        catalog_cn_lookup = {
+            str(x.get("en") or "").strip(): str(x.get("zh") or "").strip()
+            for x in (base_catalog.get("items") or [])
+            if isinstance(x, dict)
+            and str(x.get("en") or "").strip()
+            and str(x.get("zh") or "").strip()
+            and str(x.get("zh") or "").strip() != str(x.get("en") or "").strip()
+        }
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
             fut_tablets = None
@@ -522,6 +530,7 @@ class KaKaFilterService:
                     cn_divine_rate=cn_divine_rate,
                     cn_chaos_rate=cn_chaos_rate,
                     tablet_api_base=tablet_base,
+                    cn_name_lookup=catalog_cn_lookup,
                 )
 
             if fut_tablets is not None:

@@ -320,9 +320,9 @@ DEFAULT_PRICE_TIERS = [
         "max_value": None,
         "max_unit": "e",
         "action": "Show",
-        "text_color": "255 244 214",
-        "border_color": "224 182 96",
-        "background_color": "56 44 28 242",
+        "text_color": "235 244 252",
+        "border_color": "148 184 214",
+        "background_color": "32 42 54 240",
         "font_size": 40,
         "minimap_size": "",
         "minimap_color": "",
@@ -383,6 +383,9 @@ KNOWN_ITEM_SOUNDS: dict[str, str] = {
     "Cryptic Key": "神秘钥匙.mp3",
     "Expedition Logbook": "先祖秘藏日志.mp3",
     "Liquid Verisium": "卓越维金.mp3",
+    "Mutated Verisium": "卓越维金.mp3",
+    "Corrupted Verisium": "卓越维金.mp3",
+    "Founders Verisium": "卓越维金.mp3",
     "Primary Calamity Fragment": "巅峰危机碎片.mp3",
     "Secondary Calamity Fragment": "巅峰危机碎片.mp3",
     "Tertiary Calamity Fragment": "巅峰危机碎片.mp3",
@@ -445,11 +448,53 @@ DEFAULT_MARKET_STAGE_OVERRIDES: dict[str, dict[str, Any]] = {
     "Orb of Transmutation": _stage_ov(True, True, True, False, False),  # 蜕变石
     # [通货仓库] 1~2阶段显示，后期起隐藏 (剧/异) (1项)
     "Lesser Jeweller's Orb": _stage_ov(True, True, False, False, False),  # 低等工匠石
-    # [通货仓库] 仅剧情显示，异界起隐藏 (剧) (4项 · 全部碎片剧情均可见 + 知识卷轴仅剧情25级前可见)
+    # [通货仓库] 仅剧情显示，异界起隐藏 (剧) (4项 · 全部碎片与知识卷轴剧情全程可见)
     "Scroll of Wisdom": _stage_ov(True, False, False, False, False),  # 知识卷轴
     "Transmutation Shard": _stage_ov(True, False, False, False, False),  # 蜕变石碎片
     "Artificer's Shard": _stage_ov(True, False, False, False, False),  # 巧匠石碎片
     "Regal Shard": _stage_ov(True, False, False, False, False),  # 富豪石碎片
+    # [次级符文] 全部 15 种次级符文默认仅剧情阶段打开，异界起自动隐藏 (10000)
+    "Lesser Desert Rune": _stage_ov(True, False, False, False, False),  # 次级沙漠符文
+    "Lesser Glacial Rune": _stage_ov(True, False, False, False, False),  # 次级冰川符文
+    "Lesser Storm Rune": _stage_ov(True, False, False, False, False),  # 次级风暴符文
+    "Lesser Iron Rune": _stage_ov(True, False, False, False, False),  # 次级钢铁符文
+    "Lesser Body Rune": _stage_ov(True, False, False, False, False),  # 次级身躯符文
+    "Lesser Mind Rune": _stage_ov(True, False, False, False, False),  # 次级心灵符文
+    "Lesser Rebirth Rune": _stage_ov(True, False, False, False, False),  # 次级重生符文
+    "Lesser Inspiration Rune": _stage_ov(True, False, False, False, False),  # 次级启迪符文
+    "Lesser Stone Rune": _stage_ov(True, False, False, False, False),  # 次级磐石符文
+    "Lesser Robust Rune": _stage_ov(True, False, False, False, False),  # 次级健壮符文
+    "Lesser Adept Rune": _stage_ov(True, False, False, False, False),  # 次级行家符文
+    "Lesser Resolve Rune": _stage_ov(True, False, False, False, False),  # 次级坚毅符文
+    "Lesser Ward Rune": _stage_ov(True, False, False, False, False),  # 次级结界符文
+    "Lesser Charging Rune": _stage_ov(True, False, False, False, False),  # 次级充能符文
+    "Lesser Vision Rune": _stage_ov(True, False, False, False, False),  # 次级幻象符文
+    # [次级精华] 全部 19 种次级精华：仅剧情/异界开启，后期/速刷/打宝全部隐藏 (11000，与低等工匠石/低级秘术溶剂一致，避免国际服噪点价误显示)
+    "Lesser Essence of the Body": _stage_ov(True, True, False, False, False),  # 次级身躯精华
+    "Lesser Essence of the Mind": _stage_ov(True, True, False, False, False),  # 次级心灵精华
+    "Lesser Essence of Enhancement": _stage_ov(True, True, False, False, False),  # 次级强化精华
+    "Lesser Essence of Abrasion": _stage_ov(True, True, False, False, False),  # 次级磨蚀精华
+    "Lesser Essence of Flames": _stage_ov(True, True, False, False, False),  # 次级烈焰精华
+    "Lesser Essence of Insulation": _stage_ov(True, True, False, False, False),  # 次级绝缘精华
+    "Lesser Essence of Ice": _stage_ov(True, True, False, False, False),  # 次级冰霜精华
+    "Lesser Essence of Thawing": _stage_ov(True, True, False, False, False),  # 次级熔解精华
+    "Lesser Essence of Electricity": _stage_ov(True, True, False, False, False),  # 次级电光精华
+    "Lesser Essence of Grounding": _stage_ov(True, True, False, False, False),  # 次级接地精华
+    "Lesser Essence of Ruin": _stage_ov(True, True, False, False, False),  # 次级摧灭精华
+    "Lesser Essence of Command": _stage_ov(True, True, False, False, False),  # 次级命令精华
+    "Lesser Essence of Battle": _stage_ov(True, True, False, False, False),  # 次级激战精华
+    "Lesser Essence of Sorcery": _stage_ov(True, True, False, False, False),  # 次级魔法精华
+    "Lesser Essence of Haste": _stage_ov(True, True, False, False, False),  # 次级急速精华
+    "Lesser Essence of Alacrity": _stage_ov(True, True, False, False, False),  # 次级迅捷精华
+    "Lesser Essence of the Infinite": _stage_ov(True, True, False, False, False),  # 次级永恒精华
+    "Lesser Essence of Seeking": _stage_ov(True, True, False, False, False),  # 次级寻觅精华
+    "Lesser Essence of Opulence": _stage_ov(True, True, False, False, False),  # 次级丰裕精华
+    # [无报价静态目录项] 严格对齐剑心 5 阶段，避免无实时报价(N/A)导致速刷/打宝默认全开
+    "Vision Rune": _stage_ov(True, True, True, False, False),  # 幻象符文
+    "Greater Vision Rune": _stage_ov(True, True, True, False, False),  # 高级幻象符文
+    "Omen of Homogenising Coronation": _stage_ov(True, True, True, True, False),  # 同质化加冕预兆
+    "Omen of Homogenising Exaltation": _stage_ov(True, True, True, True, False),  # 同质化崇高预兆
+    "Omen of Corruption": _stage_ov(True, True, True, True, False),  # 腐化预兆
     # [技能宝石] 对齐剑心 5 阶段：20级技能与全部精魂默认全显；19级技能与1~5级辅助打宝隐藏；1~18级技能速刷/打宝隐藏
     "Uncut Skill Gem (Level 19)": _stage_ov(True, True, True, True, False),  # 未切割技能宝石 (19级)
     **{
@@ -460,10 +505,10 @@ DEFAULT_MARKET_STAGE_OVERRIDES: dict[str, dict[str, Any]] = {
         f"Uncut Support Gem (Level {lvl})": _stage_ov(True, True, True, True, False)
         for lvl in range(1, 6)
     },
-    # [秘术溶剂] 对齐剑心 #122/#123：20级默认全显；8~19级仅剧情/异界显示，后期起隐藏 (11000)
+    # [秘术溶剂] 对齐剑心 #122/#123：20级默认全显；5~19级仅剧情/异界显示，后期起隐藏 (11000)
     **{
         f"Thaumaturgic Flux (Level {lvl})": _stage_ov(True, True, False, False, False)
-        for lvl in range(8, 20)
+        for lvl in range(5, 20)
     },
     # [神庙通货] 瓦尔虹吸者 (11100) & [合金通货] 维金 (11100，速刷/打宝由维金堆叠规则优先接管)
     "Vaal Siphoner": _stage_ov(True, True, True, False, False),  # 瓦尔虹吸者
@@ -513,44 +558,25 @@ LEGACY_STATIC_MATERIAL_STAGE_OVERRIDES: dict[str, dict[str, Any]] = {
     "Greater Essence of the Body": _stage_ov(True, True, True, True, False),  # 强效身躯精华
     "Greater Essence of Battle": _stage_ov(True, True, True, True, False),  # 强效激战精华
     "Greater Essence of the Mind": _stage_ov(True, True, True, True, False),  # 强效心灵精华
-    # [精华] 1~3阶段显示，速刷/打宝隐藏 (剧/异/后) (38项)
+    # [精华] 1~3阶段显示，速刷/打宝隐藏 (剧/异/后) (19项；次级精华已归入 DEFAULT_MARKET_STAGE_OVERRIDES 11100)
     "Essence of Seeking": _stage_ov(True, True, True, False, False),  # 寻觅精华
-    "Lesser Essence of Abrasion": _stage_ov(True, True, True, False, False),  # 低阶磨损精华
     "Essence of Opulence": _stage_ov(True, True, True, False, False),  # 丰裕精华
     "Essence of Abrasion": _stage_ov(True, True, True, False, False),  # 磨蚀精华
     "Essence of the Body": _stage_ov(True, True, True, False, False),  # 身躯精华
-    "Lesser Essence of Opulence": _stage_ov(True, True, True, False, False),  # 低阶丰饶精华
     "Essence of Ice": _stage_ov(True, True, True, False, False),  # 冰霜精华
     "Essence of Thawing": _stage_ov(True, True, True, False, False),  # 熔解精华
     "Essence of Command": _stage_ov(True, True, True, False, False),  # 命令精华
     "Essence of Grounding": _stage_ov(True, True, True, False, False),  # 接地精华
-    "Lesser Essence of Ruin": _stage_ov(True, True, True, False, False),  # 低阶毁灭精华
-    "Lesser Essence of Alacrity": _stage_ov(True, True, True, False, False),  # 低阶迅捷精华
     "Essence of Flames": _stage_ov(True, True, True, False, False),  # 烈焰精华
-    "Lesser Essence of Command": _stage_ov(True, True, True, False, False),  # 低阶统御精华
-    "Lesser Essence of the Body": _stage_ov(True, True, True, False, False),  # 低阶体魄精华
-    "Lesser Essence of Haste": _stage_ov(True, True, True, False, False),  # 低阶急速精华
-    "Lesser Essence of Battle": _stage_ov(True, True, True, False, False),  # 低阶战斗精华
     "Essence of the Infinite": _stage_ov(True, True, True, False, False),  # 永恒精华
-    "Lesser Essence of Electricity": _stage_ov(True, True, True, False, False),  # 低阶雷电精华
     "Essence of Alacrity": _stage_ov(True, True, True, False, False),  # 迅捷精华
-    "Lesser Essence of Thawing": _stage_ov(True, True, True, False, False),  # 低阶解冻精华
-    "Lesser Essence of Sorcery": _stage_ov(True, True, True, False, False),  # 低阶巫术精华
-    "Lesser Essence of Ice": _stage_ov(True, True, True, False, False),  # 低阶寒冰精华
-    "Lesser Essence of the Infinite": _stage_ov(True, True, True, False, False),  # 低阶无尽精华
     "Essence of Enhancement": _stage_ov(True, True, True, False, False),  # 强化精华
-    "Lesser Essence of Grounding": _stage_ov(True, True, True, False, False),  # 低阶接地精华
-    "Lesser Essence of Seeking": _stage_ov(True, True, True, False, False),  # 低阶探寻精华
     "Essence of Electricity": _stage_ov(True, True, True, False, False),  # 电光精华
-    "Lesser Essence of Flames": _stage_ov(True, True, True, False, False),  # 低阶烈焰精华
-    "Lesser Essence of Insulation": _stage_ov(True, True, True, False, False),  # 低阶绝缘精华
-    "Lesser Essence of Enhancement": _stage_ov(True, True, True, False, False),  # 低阶强化精华
     "Essence of Battle": _stage_ov(True, True, True, False, False),  # 激战精华
     "Essence of Haste": _stage_ov(True, True, True, False, False),  # 急速精华
     "Essence of Ruin": _stage_ov(True, True, True, False, False),  # 摧灭精华
     "Essence of Sorcery": _stage_ov(True, True, True, False, False),  # 魔法精华
     "Essence of the Mind": _stage_ov(True, True, True, False, False),  # 心灵精华
-    "Lesser Essence of the Mind": _stage_ov(True, True, True, False, False),  # 低阶心智精华
     "Essence of Insulation": _stage_ov(True, True, True, False, False),  # 绝缘精华
     # [符文] 1~4阶段显示，打宝隐藏 (剧/异/后/速) (23项，完整对齐剑心 #108 普通符文)
     "Fenumus' Rune of Agony": _stage_ov(True, True, True, True, False),  # 费努姆斯的痛苦符文
@@ -576,41 +602,28 @@ LEGACY_STATIC_MATERIAL_STAGE_OVERRIDES: dict[str, dict[str, Any]] = {
     "Ancient Rune of Detonation": _stage_ov(True, True, True, True, False),  # 引爆之远古符文
     "Ancient Rune of Control": _stage_ov(True, True, True, True, False),  # 操控之远古符文
     "Ancient Rune of Discovery": _stage_ov(True, True, True, True, False),  # 披露之远古符文
-    # [符文] 1~3阶段显示，速刷/打宝隐藏 (剧/异/后) (42项)
-    "Lesser Body Rune": _stage_ov(True, True, True, False, False),  # 低阶体魄符文
-    "Lesser Robust Rune": _stage_ov(True, True, True, False, False),  # 低阶强健符文
+    # [符文] 1~3阶段显示，速刷/打宝隐藏 (剧/异/后) (27项；次级符文已独立归入 DEFAULT_MARKET_STAGE_OVERRIDES 10000)
     "Storm Rune": _stage_ov(True, True, True, False, False),  # 风暴符文
     "Resolve Rune": _stage_ov(True, True, True, False, False),  # 坚毅符文
-    "Lesser Adept Rune": _stage_ov(True, True, True, False, False),  # 低阶精熟符文
-    "Lesser Resolve Rune": _stage_ov(True, True, True, False, False),  # 低阶坚定符文
-    "Lesser Iron Rune": _stage_ov(True, True, True, False, False),  # 低阶钢铁符文
     "Fenumus' Rune of Draining": _stage_ov(True, True, True, False, False),  # 费努姆斯的流失符文
     "Fenumus' Rune of Spinning": _stage_ov(True, True, True, False, False),  # 费努姆斯的飞旋符文
-    "Lesser Ward Rune": _stage_ov(True, True, True, False, False),  # 低阶结界符文
-    "Lesser Glacial Rune": _stage_ov(True, True, True, False, False),  # 低阶冰川符文
     "Lady Hestra's Rune of Winter": _stage_ov(True, True, True, False, False),  # 赫丝特拉女士的寒冬符文
-    "Lesser Storm Rune": _stage_ov(True, True, True, False, False),  # 低阶风暴符文
     "Greater Resolve Rune": _stage_ov(True, True, True, False, False),  # 高级坚毅符文
     "Greater Adept Rune": _stage_ov(True, True, True, False, False),  # 高级行家符文
     "Robust Rune": _stage_ov(True, True, True, False, False),  # 健壮符文
     "Thane Leld's Rune of Spring": _stage_ov(True, True, True, False, False),  # 雷尔德领主的春光符文
-    "Lesser Desert Rune": _stage_ov(True, True, True, False, False),  # 低阶沙漠符文
-    "Lesser Rebirth Rune": _stage_ov(True, True, True, False, False),  # 低阶重生符文
     "Adept Rune": _stage_ov(True, True, True, False, False),  # 行家符文
     "Greater Body Rune": _stage_ov(True, True, True, False, False),  # 高级身躯符文
     "Greater Storm Rune": _stage_ov(True, True, True, False, False),  # 高级风暴符文
     "Thane Myrk's Rune of Summer": _stage_ov(True, True, True, False, False),  # 默克领主的仲夏符文
     "Body Rune": _stage_ov(True, True, True, False, False),  # 身躯符文
     "Thane Girt's Rune of Wildness": _stage_ov(True, True, True, False, False),  # 吉尔特领主的荒野符文
-    "Lesser Inspiration Rune": _stage_ov(True, True, True, False, False),  # 低阶启迪符文
     "Iron Rune": _stage_ov(True, True, True, False, False),  # 钢铁符文
     "Desert Rune": _stage_ov(True, True, True, False, False),  # 沙漠符文
     "Inspiration Rune": _stage_ov(True, True, True, False, False),  # 启迪符文
     "Rebirth Rune": _stage_ov(True, True, True, False, False),  # 重生符文
     "Stone Rune": _stage_ov(True, True, True, False, False),  # 磐石符文
     "Ward Rune": _stage_ov(True, True, True, False, False),  # 结界符文
-    "Lesser Stone Rune": _stage_ov(True, True, True, False, False),  # 低阶岩石符文
-    "Lesser Mind Rune": _stage_ov(True, True, True, False, False),  # 低阶心智符文
     "Greater Glacial Rune": _stage_ov(True, True, True, False, False),  # 高级冰川符文
     "Mind Rune": _stage_ov(True, True, True, False, False),  # 心灵符文
     "Greater Desert Rune": _stage_ov(True, True, True, False, False),  # 高级沙漠符文
@@ -619,11 +632,9 @@ LEGACY_STATIC_MATERIAL_STAGE_OVERRIDES: dict[str, dict[str, Any]] = {
     "Greater Inspiration Rune": _stage_ov(True, True, True, False, False),  # 高级启迪符文
     "Greater Rebirth Rune": _stage_ov(True, True, True, False, False),  # 高级重生符文
     "Greater Stone Rune": _stage_ov(True, True, True, False, False),  # 高级磐石符文
-    "Lesser Vision Rune": _stage_ov(True, True, True, False, False),  # 次级幻象符文
     "Vision Rune": _stage_ov(True, True, True, False, False),  # 幻象符文
     "Greater Vision Rune": _stage_ov(True, True, True, False, False),  # 高级幻象符文
-    "Lesser Charging Rune": _stage_ov(True, True, True, False, False),  # 次级充能符文
-    "Charging Rune": _stage_ov(True, True, True, False, False),  # 充能符文（对齐剑心 #109；>=1C 自动防漏保显）
+    "Charging Rune": _stage_ov(True, True, True, False, False),  # 充能符文
     # [液化情感] 1~4阶段显示，打宝隐藏 (剧/异/后/速) (9项)
     "Ancient Liquid Envy": _stage_ov(True, True, True, True, False),  # 远古液化嫉妒
     "Ancient Liquid Paranoia": _stage_ov(True, True, True, True, False),  # 远古液化偏执
@@ -831,7 +842,7 @@ def _make_5tier_sounds(stem: str) -> dict[str, str]:
 # rather than falsely announcing "神圣石".
 CATEGORY_DEFAULT_SOUNDS: dict[str, dict[str, str]] = {
     "催化剂": _make_5tier_sounds("催化剂"),
-    "先驱徽记": {"jackpot": "传奇先驱石板.mp3", "ultra": "传奇先驱石板.mp3", "high": "传奇先驱石板.mp3", "mid": "先驱石板.mp3", "low": "先驱石板.mp3"},
+    "先驱徽记": {"jackpot": "传奇维金.mp3", "ultra": "传奇维金.mp3", "high": "传奇维金.mp3", "mid": "传奇维金.mp3", "low": "传奇维金.mp3"},
     "凝视": _make_5tier_sounds("符文"),
     "合金通货": _make_5tier_sounds("合金"),
     "圣典": _make_5tier_sounds("灵核"),
@@ -852,6 +863,317 @@ CATEGORY_DEFAULT_SOUNDS: dict[str, dict[str, str]] = {
     "雕像": _make_5tier_sounds("雕像"),
     "预兆": _make_5tier_sounds("预兆"),
 }
+
+# Official POE2 CN in-game Currency Exchange tab order (15 categories, exact game UI sequence)
+EXCHANGE_CATEGORY_ORDER: tuple[str, ...] = (
+    "通货",
+    "精华",
+    "惊悸迷雾",
+    "裂隙",
+    "深渊",
+    "阿兹里神庙",
+    "碎片",
+    "符文",
+    "驱灵仪式",
+    "灵核",
+    "雕像",
+    "未切割的宝石",
+    "先祖秘藏",
+    "宝石",
+    "征服者",
+)
+
+_RUNE_UNIQUE_BASETYPES: frozenset[str] = frozenset(
+    {
+        "Serle's Triumph",
+        "Cadigan's Epiphany",
+        "Astrid's Creativity",
+        "Emergent Vigour",
+        "Emergent Possibility",
+        "Emergent Protection",
+        "Emergent Instinct",
+        "Uhtred's Sidereus",
+        "Kolr's Hunt",
+        "Vorana's Carnage",
+        "Thrud's Might",
+        "Medved's Tending",
+        "Katla's Gloom",
+        "Aldur's Legacy",
+        "Passion of Aldur",
+        "Breath of Aldur",
+        "Ire of Aldur",
+        "Betrayal of Aldur",
+    }
+)
+
+_ABYSS_OMEN_BASETYPES: frozenset[str] = frozenset(
+    {
+        "Omen of Abyssal Echoes",
+        "Omen of the Sovereign",
+        "Omen of the Liege",
+        "Omen of the Blackblooded",
+        "Omen of Putrefaction",
+        "Omen of Light",
+        "Omen of Sinistral Necromancy",
+        "Omen of Dextral Necromancy",
+    }
+)
+
+_CONQUEROR_SIGNET_BASETYPES: frozenset[str] = frozenset(
+    {
+        "Sevira's First Signet",
+        "Sevira's Second Signet",
+        "Sevira's Third Signet",
+        "Mark of Silas",
+    }
+)
+
+_FRAGMENT_EXACT_BASETYPES: frozenset[str] = frozenset(
+    {
+        "Idol of Estazunti",
+        "Runic Splinter",
+        "Cowardly Fate",
+        "Deadly Fate",
+        "Victorious Fate",
+        "Origin Spark",
+        "Origin Cradle",
+        "Origin Core",
+        "Call of the Shadows",
+    }
+)
+
+_RITUAL_EXACT_BASETYPES: frozenset[str] = frozenset(
+    {
+        "Petition Splinter",
+        "An Audience with the King",
+        "Head of the King",
+        "Sacred Bloom",
+    }
+)
+
+
+def sort_exchange_categories(categories: list[str] | set[str]) -> list[str]:
+    """Order category names strictly by POE2 in-game Currency Exchange sequence."""
+    order_map = {c: idx for idx, c in enumerate(EXCHANGE_CATEGORY_ORDER)}
+    return sorted(dict.fromkeys(c for c in categories if c), key=lambda c: (order_map.get(c, 999), c))
+
+
+def normalize_exchange_category(
+    engname: str,
+    raw_category: str = "",
+    static_group: str = "",
+    static_sep: str = "",
+) -> str:
+    """Map any market item (from poecurrency.top, poe.ninja, or CN Trade2 static) to its exact
+    official POE2 in-game Currency Exchange category (15 tabs, pixel-verified against client UI).
+    """
+    eng = (engname or "").strip()
+    low = eng.lower()
+    raw = (raw_category or "").strip()
+    gid = (static_group or "").strip()
+    sep = (static_sep or "").strip()
+
+    # 0. Explicit client-verified exact placements
+    if eng == "Cryptic Key":
+        return "通货"
+    if eng in _CONQUEROR_SIGNET_BASETYPES:
+        return "征服者"
+    if eng in _ABYSS_OMEN_BASETYPES or eng == "Kulemak's Invitation":
+        return "深渊"
+    if eng in ("Raven's Reflection", "Raven-Touched Shard"):
+        return "惊悸迷雾"
+    if eng == "Breachlord Sac":
+        return "裂隙"
+    if eng in ("Shattered Triskelion", "The Triskelion Reforged"):
+        return "先祖秘藏"
+
+    # 1. Lineage Support Gems -> 宝石
+    if raw in ("血脉辅助宝石", "宝石") or gid == "LineageSupportGems":
+        return "宝石"
+    # 2. Uncut Skill / Spirit / Support Gems -> 未切割的宝石
+    if (
+        low.startswith(("uncut skill gem", "uncut spirit gem", "uncut support gem"))
+        or gid == "UncutGems"
+        or raw in ("技能宝石", "未切割的宝石")
+    ):
+        return "未切割的宝石"
+    # 3. Essences -> 精华
+    if "essence" in low or gid == "Essences" or raw == "精华":
+        return "精华"
+    # 4. Expedition / Verisium items (check BEFORE 'liquid '/'rune'/'预兆' so Liquid Verisium,
+    #    Runefather's/Runebinder's Alloy, and Expedition Sagas land accurately in 先祖秘藏!)
+    if (
+        "flux" in low
+        or "verisium" in low
+        or "alloy" in low
+        or "starlit ore" in low
+        or "crest of the" in low
+        or "'s saga" in low
+        or eng == "Expedition Logbook"
+        or raw in ("先驱徽记", "合金通货", "星辉矿石", "溶剂", "秘术溶剂", "先祖秘藏")
+    ):
+        return "先祖秘藏"
+    # 5. Fragments & Pinnacle / Reliquary Keys -> 碎片
+    if (
+        "reliquary key" in low
+        or "crisis fragment" in low
+        or "calamity fragment" in low
+        or eng in _FRAGMENT_EXACT_BASETYPES
+        or gid == "Fragments"
+    ):
+        return "碎片"
+    # 6. Runes (including 4 Emergent augments & 14 unique expedition runes shown in game's 符文 tab) -> 符文
+    if "rune" in low or eng in _RUNE_UNIQUE_BASETYPES or gid == "Runes" or raw == "符文":
+        return "符文"
+    # 7. Ritual non-idol items (Sacred Bloom, Petition Splinter, Omens, Head/Audience of the King) -> 驱灵仪式
+    if eng in _RITUAL_EXACT_BASETYPES or low.startswith("omen of "):
+        return "驱灵仪式"
+    # 8. Theses (圣典) + Vaal Temple Currencies (including 4 Orbs of Sacrifice) -> 阿兹里神庙
+    if (
+        "thesis" in low
+        or "orb of sacrifice" in low
+        or raw in ("神庙通货", "阿兹里神庙", "圣典")
+        or (gid == "Vaal" and sep != "灵核")
+    ):
+        return "阿兹里神庙"
+    # 9. Soul Cores -> 灵核
+    if "soul core" in low or raw == "灵核" or (gid == "Vaal" and sep == "灵核"):
+        return "灵核"
+    # 10. Idols & Carved Expedition Idols -> 雕像
+    if (
+        ("idol" in low and eng != "Idol of Estazunti")
+        or low.startswith("carved ")
+        or raw == "雕像"
+        or (gid == "Ritual" and sep == "雕像")
+    ):
+        return "雕像"
+    # 11. Delirium (Simulacrum + Splinter + Liquid Emotions) -> 惊悸迷雾
+    if (
+        "liquid " in low
+        or eng in ("Simulacrum", "Simulacrum Splinter")
+        or raw in ("液化情感", "惊悸迷雾")
+        or gid == "Delirium"
+    ):
+        return "惊悸迷雾"
+    # 12. Breach (Breachstone + Splinter + Wombgifts + Catalysts) -> 裂隙
+    if (
+        "catalyst" in low
+        or "wombgift" in low
+        or eng in ("Breachstone", "Breach Splinter")
+        or raw in ("催化剂", "孕育赠礼", "裂隙")
+        or gid == "Breach"
+    ):
+        return "裂隙"
+    # 13. Abyss (Bones + Gazes) -> 深渊
+    if (
+        "gaze" in low
+        or raw in ("深渊通货", "凝视", "深渊")
+        or gid == "Abyss"
+        or any(k in low for k in ("jawbone", "rib", "collarbone", "cranium", "vertebrae"))
+    ):
+        return "深渊"
+    # 14. Remaining Ritual / Expedition / Verisium fallbacks
+    if raw in ("预兆", "驱灵仪式") or gid == "Ritual":
+        return "驱灵仪式"
+    if gid in ("Expedition", "Verisium"):
+        return "先祖秘藏"
+    # 15. Conquerors -> 征服者
+    if raw in ("征服者通货", "征服者") or gid == "Forgemarks":
+        return "征服者"
+    # 16. Core Currency -> 通货
+    if raw in ("地图碎片",):
+        return "碎片"
+    return "通货"
+
+
+def infer_voice_category(engname: str, category: str = "") -> str:
+    """Resolve the granular audio family key (used for CATEGORY_DEFAULT_SOUNDS & Track-A 5-tier voices)
+    independent of the 15-tab in-game Currency Exchange display category.
+    """
+    eng = (engname or "").strip()
+    low = eng.lower()
+    cat = (category or "").strip()
+
+    if "catalyst" in low:
+        return "催化剂"
+    if "wombgift" in low:
+        return "孕育赠礼"
+    if low == "verisium":
+        return "通货仓库"
+    if "verisium" in low or "alloy" in low:
+        return "合金通货"
+    if "starlit ore" in low:
+        return "星辉矿石"
+    if "crest of the" in low:
+        return "先驱徽记"
+    if low.startswith("thaumaturgic flux"):
+        return "秘术溶剂"
+    if low.endswith(" flux"):
+        return "溶剂"
+    if "liquid " in low:
+        return "液化情感"
+    if "essence" in low:
+        return "精华"
+    if low.startswith("omen of ") or "'s saga" in low:
+        return "预兆"
+    if "soul core" in low:
+        return "灵核"
+    if "thesis" in low:
+        return "圣典"
+    if ("idol" in low and eng != "Idol of Estazunti") or low.startswith("carved "):
+        return "雕像"
+    if "gaze" in low:
+        return "凝视"
+    if "raven-touched" in low:
+        return "渡鸦之触"
+    if "rune" in low or eng in _RUNE_UNIQUE_BASETYPES or cat == "符文":
+        return "符文"
+    if eng == "Sacred Bloom":
+        return "灵核"
+    if eng in (
+        "Simulacrum",
+        "Simulacrum Splinter",
+        "Breachstone",
+        "Breach Splinter",
+        "Breachlord Sac",
+        "Kulemak's Invitation",
+        "Raven's Reflection",
+        "Shattered Triskelion",
+        "The Triskelion Reforged",
+        "Sevira's First Signet",
+        "Sevira's Second Signet",
+        "Sevira's Third Signet",
+        "Petition Splinter",
+        "An Audience with the King",
+        "Call of the Shadows",
+        "Head of the King",
+        "Expedition Logbook",
+    ):
+        return "地图碎片"
+    if cat in ("宝石", "血脉辅助宝石"):
+        return "血脉辅助宝石"
+    if cat in ("深渊", "深渊通货"):
+        return "深渊通货"
+    if cat in ("征服者", "征服者通货"):
+        return "征服者通货"
+    if cat in ("阿兹里神庙", "神庙通货"):
+        return "神庙通货"
+    if cat in ("碎片", "地图碎片"):
+        return "地图碎片"
+    if cat in ("未切割的宝石", "技能宝石"):
+        return "技能宝石"
+    if cat in ("通货", "通货仓库"):
+        return "通货仓库"
+    if cat == "惊悸迷雾":
+        return "液化情感"
+    if cat == "裂隙":
+        return "催化剂"
+    if cat == "驱灵仪式":
+        return "预兆"
+    if cat == "先祖秘藏":
+        return "合金通货"
+    return cat
+
 
 def infer_poe2_item_class(engname: str, category: str = "") -> str:
     """Infer the exact POE2 filter Class for a market item by its English BaseType and category."""
@@ -886,7 +1208,7 @@ def infer_poe2_item_class(engname: str, category: str = "") -> str:
         return "Breachstone"
     if low.endswith("splinter"):
         return "Stackable Currency"
-    if "alloy" in low or cat == "合金通货":
+    if "alloy" in low or "verisium" in low or "starlit ore" in low or "crest of the" in low or "flux" in low or cat == "合金通货":
         return "Stackable Currency"
     if "tablet" in low or cat == "碑牌":
         return "Tablet"
@@ -896,7 +1218,7 @@ def infer_poe2_item_class(engname: str, category: str = "") -> str:
         return "Uncut Spirit Gems"
     if low.startswith("uncut support gem"):
         return "Uncut Support Gems"
-    if low.startswith("omen of ") or cat == "预兆":
+    if low.startswith("omen of ") or "'s saga" in low or cat == "预兆":
         return "Omen"
     if "logbook" in low:
         return "Expedition Logbook"
@@ -904,18 +1226,27 @@ def infer_poe2_item_class(engname: str, category: str = "") -> str:
         return "Waystones"
     if "barya" in low or "inscribed ultimatum" in low:
         return "Trial Coins"
-    if cat == "血脉辅助宝石":
+    if cat in ("血脉辅助宝石", "宝石"):
         return "Support Gem"
     if (
         "rune" in low
+        or eng in _RUNE_UNIQUE_BASETYPES
         or "soul core" in low
         or "idol" in low
+        or low.startswith("carved ")
         or "thesis" in low
         or "gaze" in low
         or "raven-touched" in low
         or cat in ("符文", "灵核", "雕像", "凝视", "渡鸦之触")
     ):
         return "Augment"
-    if cat == "地图碎片" or "fragment" in low or "simulacrum" in low or "invitation" in low:
+    if (
+        cat in ("地图碎片", "碎片")
+        or "fragment" in low
+        or "simulacrum" in low
+        or "invitation" in low
+        or "triskelion" in low
+        or eng in ("Breachlord Sac", "Raven's Reflection", "Head of the King", "An Audience with the King")
+    ):
         return "Map Fragments"
     return "Stackable Currency"

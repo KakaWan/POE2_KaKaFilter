@@ -6,22 +6,22 @@ import re
 
 # Direct POE2 CN item name mappings for items commonly missing from poecurrency.top
 EXACT_ZH_NAMES: dict[str, str] = {
-    # Reliquary Keys & Fragments
+    # Reliquary Keys & Fragments (100% official Tencent CN client names)
     "Azmeri Reliquary Key": "阿兹莫里圣物厅钥匙",
-    "Tangmazu's Reliquary Key": "唐马祖的圣物厅钥匙",
-    "Zarokh's Reliquary Key": "扎罗克的圣物厅钥匙",
-    "The Arbiter's Reliquary Key": "仲裁者的圣物厅钥匙",
-    "The Trialmaster's Reliquary Key": "试炼大师的圣物厅钥匙",
-    "Xesht's Reliquary Key": "歇什特的圣物厅钥匙",
-    "Olroth's Reliquary Key": "奥尔罗斯的圣物厅钥匙",
-    "Ritualistic Reliquary Key": "仪式圣物厅钥匙",
+    "Tangmazu's Reliquary Key": "唐玛祖的圣物厅钥匙",
+    "Zarokh's Reliquary Key": "扎洛卡的圣物厅钥匙",
+    "The Arbiter's Reliquary Key": "仲裁官的圣物厅钥匙",
+    "The Trialmaster's Reliquary Key": "试炼使者的圣物厅钥匙",
+    "Xesht's Reliquary Key": "薛斯的圣物厅钥匙",
+    "Olroth's Reliquary Key": "欧罗什的圣物厅钥匙",
+    "Ritualistic Reliquary Key": "仪式的圣物厅钥匙",
     "Twilight Reliquary Key": "暮光圣物厅钥匙",
     "Breachlord Sac": "裂隙领主圣器",
     "Raven's Reflection": "渡鸦倒影",
     "Kulemak's Invitation": "库勒马克之邀",
-    "Sevira's First Signet": "塞维拉的第一印记",
-    "Sevira's Second Signet": "塞维拉的第二印记",
-    "Sevira's Third Signet": "塞维拉的第三印记",
+    "Sevira's First Signet": "塞维拉第一印记",
+    "Sevira's Second Signet": "塞维拉第二印记",
+    "Sevira's Third Signet": "塞维拉第三印记",
     "The Triskelion Reforged": "重铸三耀之火",
     "Idol of Estazunti": "埃斯塔祖提的雕像",
     "Runic Splinter": "符文碎片",
@@ -40,8 +40,8 @@ EXACT_ZH_NAMES: dict[str, str] = {
     "Revelatory Wombgift": "启示孕育赠礼",
     # Omens
     "Omen of Chaotic Monsters": "混沌怪物预兆",
-    "Omen of Chaotic Rarity": "混沌稀有度预兆",
-    "Omen of Chaotic Effectiveness": "混沌效果预兆",
+    "Omen of Chaotic Rarity": "混沌稀有预兆",
+    "Omen of Chaotic Effectiveness": "混沌效能预兆",
     "Omen of Chaotic Quantity": "混沌数量预兆",
     "Omen of Corruption": "腐化预兆",
     "Omen of Homogenising Exaltation": "同质化崇高预兆",
@@ -58,10 +58,10 @@ EXACT_ZH_NAMES: dict[str, str] = {
     "Chance Shard": "机会石碎片",
     "Regal Shard": "富豪石碎片",
     "Artificer's Shard": "巧匠石碎片",
-    "Kamasa's Orb of Sacrifice": "卡玛萨的献祭宝珠",
-    "Kopec's Orb of Sacrifice": "科佩克的献祭宝珠",
-    "Yugul's Orb of Sacrifice": "尤古尔的献祭宝珠",
-    "Yaomac's Orb of Sacrifice": "尧马克的献祭宝珠",
+    "Kamasa's Orb of Sacrifice": "卡马萨之献祭宝珠",
+    "Kopec's Orb of Sacrifice": "科佩克之献祭宝珠",
+    "Yugul's Orb of Sacrifice": "尤格尔之献祭宝珠",
+    "Yaomac's Orb of Sacrifice": "约马克之献祭宝珠",
     # Essences
     "Bloodbound Essence": "血缚精华",
     "Essence of the Sanguar": "血兽精华",
@@ -72,58 +72,64 @@ EXACT_ZH_NAMES: dict[str, str] = {
     # Soul Cores & Runes
     "Soul Core of Vizoma": "维佐玛灵核",
     "Rune of Liberation": "解放符文",
-    "Ancient Rune of Extraction": "萃取之远古符文",
-    "Ancient Rune of Mechanism": "机械之远古符文",
+    "Ancient Rune of Extraction": "提取之远古符文",
+    "Ancient Rune of Mechanism": "机关之远古符文",
     "Ancient Rune of Blades": "利刃之远古符文",
     "Warding Rune of Desperation": "绝望之结界符文",
 }
 
-# Stem translations for Essences ("Lesser/Greater/Perfect Essence of ...")
+# Official Tencent CN stem translations for Essences ("Lesser/Greater/Perfect Essence of ...")
 _ESSENCE_STEM_ZH: dict[str, str] = {
-    "Abrasion": "磨损",
+    "Abrasion": "磨蚀",
     "Alacrity": "迅捷",
-    "Battle": "战斗",
-    "Command": "统御",
-    "Electricity": "雷电",
+    "Battle": "激战",
+    "Command": "命令",
+    "Electricity": "电光",
     "Enhancement": "强化",
     "Flames": "烈焰",
     "Grounding": "接地",
     "Haste": "急速",
-    "Ice": "寒冰",
+    "Ice": "冰霜",
     "Insulation": "绝缘",
-    "Opulence": "丰饶",
-    "Ruin": "毁灭",
-    "Seeking": "探寻",
-    "Sorcery": "巫术",
-    "Thawing": "解冻",
-    "the Body": "体魄",
-    "the Infinite": "无尽",
-    "the Mind": "心智",
+    "Opulence": "丰裕",
+    "Ruin": "摧灭",
+    "Seeking": "寻觅",
+    "Sorcery": "魔法",
+    "Thawing": "熔解",
+    "the Body": "身躯",
+    "the Infinite": "永恒",
+    "the Mind": "心灵",
     "the Sanguar": "血兽",
 }
 
-# Stem translations for Runes ("Lesser/Greater <Stem> Rune")
+# Official Tencent CN stem translations for Runes ("Lesser/Greater/Perfect <Stem> Rune")
 _RUNE_STEM_ZH: dict[str, str] = {
-    "Adept": "精熟",
-    "Body": "体魄",
+    "Adept": "行家",
+    "Body": "身躯",
     "Charging": "充能",
     "Desert": "沙漠",
     "Glacial": "冰川",
     "Inspiration": "启迪",
     "Iron": "钢铁",
-    "Mind": "心智",
+    "Mind": "心灵",
     "Rebirth": "重生",
-    "Resolve": "坚定",
-    "Robust": "强健",
-    "Stone": "岩石",
+    "Resolve": "坚毅",
+    "Robust": "健壮",
+    "Stone": "磐石",
     "Storm": "风暴",
-    "Vision": "视野",
+    "Vision": "幻象",
     "Ward": "结界",
 }
 
-_TIER_PREFIX_ZH: dict[str, str] = {
-    "Lesser": "低阶",
-    "Greater": "高阶",
+_ESSENCE_TIER_PREFIX_ZH: dict[str, str] = {
+    "Lesser": "次级",
+    "Greater": "强效",
+    "Perfect": "完美",
+}
+
+_RUNE_TIER_PREFIX_ZH: dict[str, str] = {
+    "Lesser": "次级",
+    "Greater": "高级",
     "Perfect": "完美",
 }
 
@@ -157,7 +163,7 @@ def translate_item_name_zh(
         kind_map = {"Skill": "技能宝石", "Spirit": "精魂宝石", "Support": "辅助宝石"}
         zh_kind = kind_map[m_gem.group(1)]
         lvl = m_gem.group(2)
-        return f"未切割{zh_kind} ({lvl}级)" if lvl else f"未切割{zh_kind}"
+        return f"未切割的{zh_kind}（等级 {lvl}）" if lvl else f"未切割的{zh_kind}"
 
     # 3b. Thaumaturgic Flux (Level N)
     m_flux = _FLUX_LEVEL_RE.match(eng)
@@ -171,7 +177,7 @@ def translate_item_name_zh(
         tier_en, stem_en = m_ess.group(1), m_ess.group(2).strip()
         stem_zh = _ESSENCE_STEM_ZH.get(stem_en)
         if stem_zh:
-            prefix = _TIER_PREFIX_ZH.get(tier_en, "") if tier_en else ""
+            prefix = _ESSENCE_TIER_PREFIX_ZH.get(tier_en, "") if tier_en else ""
             return f"{prefix}{stem_zh}精华"
 
     # 5. Runes (Lesser/Greater/Perfect <Stem> Rune)
@@ -180,7 +186,7 @@ def translate_item_name_zh(
         tier_en, stem_en = m_rune.group(1), m_rune.group(2).strip()
         stem_zh = _RUNE_STEM_ZH.get(stem_en)
         if stem_zh:
-            prefix = _TIER_PREFIX_ZH.get(tier_en, "") if tier_en else ""
+            prefix = _RUNE_TIER_PREFIX_ZH.get(tier_en, "") if tier_en else ""
             return f"{prefix}{stem_zh}符文"
 
     # 6. Generic Reliquary Key fallback

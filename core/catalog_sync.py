@@ -848,16 +848,21 @@ def sync_base_items_catalog(
             for k, v in _match_unordered_cn_names(en_list, cn_list, en_to_tw).items():
                 cn_map.setdefault(k, v)
 
-    # 4th source: live CN market cache (poecurrency.top + POE2 Tablet Market)
+    # 4th source: live CN market cache (poecurrency.top + official Trade2 static + POE2 Tablet Market)
+    # Never let international fallback (intl_ninja) overwrite Official Tencent CN Trade2 names!
     market_cn_count = 0
     market_items_by_en: dict[str, dict[str, Any]] = {}
     for it in (price_snapshot or {}).get("items") or []:
         en = str(it.get("engname") or "").strip()
         zh = str(it.get("item_name") or "").strip()
+        src = str(it.get("source") or "poecurrency_cn")
         if en and not _is_internal_or_deprecated_name(en):
             market_items_by_en[en] = it
-            if zh and _CJK_RE.search(zh):
-                cn_map[en] = zh
+            if zh and _CJK_RE.search(zh) and src != "intl_ninja":
+                if src == "trade2_cn_static":
+                    cn_map[en] = zh
+                else:
+                    cn_map.setdefault(en, zh)
                 market_cn_count += 1
     tablets_snap = (price_snapshot or {}).get("tablets") or {}
     for wt in tablets_snap.get("whole_tablets") or []:
@@ -1027,7 +1032,7 @@ def sync_base_items_catalog(
     cn_named_count = sum(1 for x in items_list if _CJK_RE.search(str(x.get("zh") or "")))
 
     catalog = {
-        "version": 6,
+        "version": 7,
         "license_notice": "Built from MIT-licensed RePoE2 metadata and official Path of Exile 2 CN/EN read-only Trade2 APIs (CN Simplified Chinese only; zero CC BY-NC-SA content).",
         "updated_at": updated_at,
         "sources": sources_used,

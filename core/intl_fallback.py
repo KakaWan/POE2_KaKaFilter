@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import concurrent.futures
 import gzip
 import json
@@ -12,9 +13,38 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-from .models import BASE_TYPE_ALIASES
+from .models import BASE_TYPE_ALIASES, normalize_exchange_category, sort_exchange_categories
 from .tablets import DEFAULT_TABLET_API_BASE
 from .zh_names import translate_item_name_zh
+
+POE2DB_ICON_BASE = "https://cdn.poe2db.tw/image/Art/"
+
+
+def decode_trade2_static_icon(img_raw: str) -> tuple[str, str]:
+    """Decode official Trade2 `/gen/image/<base64>/...` into (primary_poe2db_webp, cn_qq_fallback).
+
+    Decoding the embedded official `{"f": "2DItems/..."}` path yields a fast, CORS-free
+    `cdn.poe2db.tw/image/Art/{f}.webp` primary icon while retaining Tencent's official
+    `https://poe.game.qq.com/gen/image/...` as automatic browser fallback.
+    """
+    raw = str(img_raw or "").strip()
+    if not raw:
+        return "", ""
+    qq_url = f"{CN_TRADE2_ICON_BASE}{raw}" if raw.startswith("/") else raw
+    if "/gen/image/" in raw:
+        try:
+            b64_part = raw.split("/gen/image/", 1)[1].split("/", 1)[0]
+            pad = "=" * (-len(b64_part) % 4)
+            decoded = base64.b64decode(b64_part + pad).decode("utf-8", errors="ignore")
+            arr = json.loads(decoded)
+            if isinstance(arr, list) and len(arr) >= 3 and isinstance(arr[2], dict):
+                art_f = str(arr[2].get("f") or "").strip().lstrip("/")
+                if art_f:
+                    primary = f"{POE2DB_ICON_BASE}{art_f}.webp"
+                    return primary, qq_url
+        except Exception:
+            pass
+    return qq_url, ""
 
 _LEVEL_SUFFIX_RE = re.compile(r"\s+\(Level\s+\d+\)$")
 _VALID_LEVEL_BASE_PREFIXES = (
@@ -182,6 +212,7 @@ def parse_ninja_exchange_overview(
     category_label_zh: str,
     cn_divine_rate: float | None,
     cn_chaos_rate: float | None = None,
+    cn_name_lookup: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Convert a poe.ninja POE2 exchange overview response into normalized fallback items."""
     if not isinstance(payload, dict):
@@ -233,18 +264,14 @@ def parse_ninja_exchange_overview(
             raw_unit = "e"
             price_raw = price_e
 
-        eff_category = category_label_zh
-        if eng.startswith("Thaumaturgic Flux"):
-            eff_category = "秘术溶剂"
-        elif eng.endswith("Wombgift"):
-            eff_category = "孕育赠礼"
+        eff_category = normalize_exchange_category(eng, category_label_zh)
 
         out.append(
             {
                 "id": eng,
                 "engname": eng,
                 "raw_engname": raw_eng,
-                "item_name": translate_item_name_zh(eng),
+                "item_name": translate_item_name_zh(eng, cn_name_lookup=cn_name_lookup),
                 "category": eff_category,
                 "icon": str(meta.get("image") or ""),
                 "raw_unit": raw_unit,
@@ -312,7 +339,7 @@ def merge_intl_fill_missing_only(
 
     updated = dict(cn_snapshot)
     updated["items"] = merged_items
-    updated["categories"] = categories
+    updated["categories"] = sort_exchange_categories(categories)
     updated["item_count"] = len(merged_items)
     return updated, {
         "added_new": added_new,
@@ -327,6 +354,7 @@ def fetch_intl_fallback_items(
     cn_chaos_rate: float | None = None,
     tablet_api_base: str = DEFAULT_TABLET_API_BASE,
     timeout: int = 10,
+    cn_name_lookup: dict[str, str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Concurrently fetch poe.ninja POE2 exchange categories for fill-missing-only fallback."""
     league, league_list = discover_intl_league(configured_league, tablet_api_base=tablet_api_base, timeout=timeout)
@@ -339,7 +367,9 @@ def fetch_intl_fallback_items(
         q = urllib.parse.urlencode({"league": league, "type": cat_type})
         try:
             payload = _fetch_json_gzip(f"{NINJA_EXCHANGE_URL}?{q}", timeout=timeout, retries=2)
-            return cat_type, parse_ninja_exchange_overview(payload, cat_zh, cn_divine_rate, cn_chaos_rate)
+            return cat_type, parse_ninja_exchange_overview(
+                payload, cat_zh, cn_divine_rate, cn_chaos_rate, cn_name_lookup=cn_name_lookup
+            )
         except Exception:
             return cat_type, None
 
@@ -363,61 +393,9 @@ def fetch_intl_fallback_items(
     return collected, health
 
 
-def _infer_trade2_static_category(group_id: str, engname: str) -> str:
-    """Map an official CN Trade2 /api/trade2/data/static entry to a clean KaKa market category."""
-    low = engname.lower()
-    if low.startswith("thaumaturgic flux"):
-        return "秘术溶剂"
-    if low.endswith(" flux"):
-        return "溶剂"
-    if low.endswith("wombgift"):
-        return "孕育赠礼"
-    if low.startswith("omen of "):
-        return "预兆"
-    if "splinter" in low or "calamity fragment" in low or low == "idol of estazunti" or "reliquary key" in low:
-        return "地图碎片"
-    if "idol" in low:
-        return "雕像"
-    if "soul core" in low:
-        return "灵核"
-    if "thesis" in low:
-        return "圣典"
-    if "gaze" in low:
-        return "凝视"
-    if "raven-touched" in low:
-        return "渡鸦之触"
-    if "rune" in low:
-        return "符文"
-    if "essence" in low:
-        return "精华"
-    if "catalyst" in low:
-        return "催化剂"
-    if "starlit ore" in low:
-        return "星辉矿石"
-    if "crest of the" in low:
-        return "先驱徽记"
-    if "alloy" in low or "verisium" in low:
-        return "合金通货"
-    if low.startswith(("uncut skill gem", "uncut spirit gem", "uncut support gem")):
-        return "技能宝石"
-
-    group_map = {
-        "Currency": "通货仓库",
-        "Fragments": "地图碎片",
-        "Forgemarks": "征服者通货",
-        "Verisium": "合金通货",
-        "Runes": "符文",
-        "Expedition": "秘术溶剂",
-        "Vaal": "神庙通货",
-        "Delirium": "液化情感",
-        "Breach": "催化剂",
-        "Ritual": "预兆",
-        "Abyss": "深渊通货",
-        "Essences": "精华",
-        "UncutGems": "技能宝石",
-        "LineageSupportGems": "血脉辅助宝石",
-    }
-    return group_map.get(group_id, "通货仓库")
+def _infer_trade2_static_category(group_id: str, engname: str, sep: str = "") -> str:
+    """Map an official CN Trade2 /api/trade2/data/static entry to the exact 15 in-game exchange tabs."""
+    return normalize_exchange_category(engname, static_group=group_id, static_sep=sep)
 
 
 def _slugify_basetype(name: str) -> str:
@@ -457,15 +435,19 @@ def parse_cn_trade2_static_exchange(
         gid = str(grp.get("id") or "").strip()
         if gid in ("Waystones", "Misc", ""):
             continue
+        cur_sep = ""
         for entry in grp.get("entries") or []:
             if not isinstance(entry, dict):
                 continue
             eid = str(entry.get("id") or "").strip()
-            if not eid or eid == "sep":
+            if not eid:
+                continue
+            if eid == "sep":
+                cur_sep = str(entry.get("text") or "").strip()
                 continue
             text_zh = str(entry.get("text") or "").strip()
             img_raw = str(entry.get("image") or "").strip()
-            icon_url = f"{CN_TRADE2_ICON_BASE}{img_raw}" if img_raw.startswith("/") else img_raw
+            icon_url, icon_fallback = decode_trade2_static_icon(img_raw)
 
             eng = TRADE2_STATIC_ID_TO_EN.get(eid)
             if not eng:
@@ -491,7 +473,7 @@ def parse_cn_trade2_static_exchange(
             # Avoid suffix-polluted Zarokh key text like "扎洛卡的圣物厅钥匙：抗衡黑暗" when canonical BaseType is shared
             item_name = text_zh
             if eng == "Zarokh's Reliquary Key":
-                item_name = "扎罗克的圣物厅钥匙"
+                item_name = "扎洛卡的圣物厅钥匙"
             elif not item_name:
                 item_name = translate_item_name_zh(eng)
 
@@ -501,8 +483,9 @@ def parse_cn_trade2_static_exchange(
                     "engname": eng,
                     "raw_engname": eng,
                     "item_name": item_name,
-                    "category": _infer_trade2_static_category(gid, eng),
+                    "category": _infer_trade2_static_category(gid, eng, cur_sep),
                     "icon": icon_url,
+                    "icon_fallback": icon_fallback,
                     "raw_unit": "e",
                     "price_raw": None,
                     "price_e": None,
@@ -518,6 +501,23 @@ def parse_cn_trade2_static_exchange(
                     "latest_datetime": "",
                 }
             )
+
+    # Ensure Thaumaturgic Flux (Level 5..7) shown in game's 先祖秘藏 tab are always present
+    flux_template = next((x for x in out if str(x.get("engname") or "").startswith("Thaumaturgic Flux (Level ")), None)
+    if flux_template is not None:
+        for lvl in (5, 6, 7):
+            f_eng = f"Thaumaturgic Flux (Level {lvl})"
+            if f_eng not in seen_eng:
+                seen_eng.add(f_eng)
+                out.append(
+                    {
+                        **flux_template,
+                        "id": f_eng,
+                        "engname": f_eng,
+                        "raw_engname": f_eng,
+                        "item_name": f"秘术溶剂（等级{lvl}）",
+                    }
+                )
     return out
 
 
@@ -593,14 +593,32 @@ def merge_trade2_exchange_catalog_fill_missing(
     categories: list[str] = list(snapshot.get("categories") or [])
     added = 0
 
+    calibrated = 0
     for cat_it in catalog_items:
         eng = cat_it.get("engname")
         if not eng:
             continue
         if eng in by_eng:
-            # Fill missing icon only if existing entry lacks one
-            if not by_eng[eng].get("icon") and cat_it.get("icon"):
-                by_eng[eng]["icon"] = cat_it["icon"]
+            existing = by_eng[eng]
+            # Calibrate icon & fallback against official Trade2 decoded Art path (fixes broken
+            # poecurrency.top /Currency/QuestItems/ 404s, poe.game.qq.com hotlink issues, and overseas ninja URLs)
+            if cat_it.get("icon"):
+                if existing.get("icon") != cat_it["icon"]:
+                    existing["icon"] = cat_it["icon"]
+                    calibrated += 1
+            if cat_it.get("icon_fallback") and existing.get("icon_fallback") != cat_it["icon_fallback"]:
+                existing["icon_fallback"] = cat_it["icon_fallback"]
+                calibrated += 1
+            # Calibrate official in-game Currency Exchange category
+            if cat_it.get("category") and existing.get("category") != cat_it["category"]:
+                existing["category"] = cat_it["category"]
+                if cat_it["category"] not in categories:
+                    categories.append(cat_it["category"])
+                calibrated += 1
+            # Calibrate display name against live official Tencent CN Trade2 static data (never alters prices!)
+            if cat_it.get("item_name") and existing.get("item_name") != cat_it["item_name"]:
+                existing["item_name"] = cat_it["item_name"]
+                calibrated += 1
             continue
         by_eng[eng] = cat_it
         cat = cat_it.get("category")
@@ -608,7 +626,7 @@ def merge_trade2_exchange_catalog_fill_missing(
             categories.append(cat)
         added += 1
 
-    if added == 0:
+    if added == 0 and calibrated == 0:
         return snapshot, 0
 
     merged_items = sorted(
@@ -618,8 +636,9 @@ def merge_trade2_exchange_catalog_fill_missing(
             x.get("item_name") or "",
         ),
     )
+    active_cats = {it.get("category") for it in merged_items if it.get("category")}
     updated = dict(snapshot)
     updated["items"] = merged_items
-    updated["categories"] = categories
+    updated["categories"] = sort_exchange_categories(active_cats)
     updated["item_count"] = len(merged_items)
     return updated, added

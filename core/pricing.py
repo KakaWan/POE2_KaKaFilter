@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from .models import BASE_TYPE_ALIASES, PRICE_API_URL
+from .models import BASE_TYPE_ALIASES, PRICE_API_URL, normalize_exchange_category, sort_exchange_categories
 
 
 def _positive_float(value: Any) -> float | None:
@@ -162,9 +162,7 @@ def sanitize_summary_payload(
     for cat in payload:
         if not isinstance(cat, dict):
             continue
-        cat_label = str(cat.get("category_label") or "其他").strip()
-        if cat_label not in categories:
-            categories.append(cat_label)
+        raw_cat_label = str(cat.get("category_label") or "其他").strip()
 
         for raw in cat.get("items") or []:
             if not isinstance(raw, dict):
@@ -173,6 +171,9 @@ def sanitize_summary_payload(
             if not raw_eng:
                 continue
             canonical_eng = BASE_TYPE_ALIASES.get(raw_eng, raw_eng)
+            cat_label = normalize_exchange_category(canonical_eng, raw_cat_label)
+            if cat_label not in categories:
+                categories.append(cat_label)
             item_name = str(raw.get("item_name") or canonical_eng).strip()
             unit = str(raw.get("currency_unit") or "e").strip().lower()
             if unit not in ("e", "c", "d"):
@@ -216,13 +217,16 @@ def sanitize_summary_payload(
                     price_c = round(val_raw / chaos_rate, 4) if chaos_rate else None
                     price_d = round(val_raw / divine_rate, 6) if divine_rate else None
 
+            raw_icon = str(raw.get("item_icon") or "").replace(
+                "/Art/2DItems/Currency/QuestItems/", "/Art/2DItems/QuestItems/"
+            )
             record = {
                 "id": canonical_eng,
                 "engname": canonical_eng,
                 "raw_engname": raw_eng,
                 "item_name": item_name,
                 "category": cat_label,
-                "icon": str(raw.get("item_icon") or ""),
+                "icon": raw_icon,
                 "raw_unit": unit,
                 "price_raw": val_raw,
                 "price_e": price_e,
@@ -257,7 +261,7 @@ def sanitize_summary_payload(
         "chaos_to_exalted": round(chaos_rate, 2) if chaos_rate else None,
         "raw_units": sorted(raw_units),
         "available_units": available_units,
-        "categories": categories,
+        "categories": sort_exchange_categories(categories),
         "item_count": len(items_list),
         "items": items_list,
     }

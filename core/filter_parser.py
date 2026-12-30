@@ -117,7 +117,7 @@ def match_sound_for_item_name(
     if not allow_substring:
         return ""
 
-    name_lower = name.lower()
+    target_lower = (stripped or name).lower()
     best_stem = ""
     best_file = ""
     # Group available sounds by lowercase stem using preferred extension order
@@ -138,7 +138,8 @@ def match_sound_for_item_name(
         orig_stem = fname.rsplit(".", 1)[0]
         if len(orig_stem) < 3 or orig_stem in _GENERIC_TIER_SOUND_STEMS:
             continue
-        if stem_lower in name_lower and len(orig_stem) > len(best_stem):
+        # Strict suffix match prevents shard items (e.g. '富豪石碎片') from falsely matching full orbs ('富豪石')
+        if target_lower.endswith(stem_lower) and len(orig_stem) > len(best_stem):
             best_stem = orig_stem
             best_file = fname
     return best_file

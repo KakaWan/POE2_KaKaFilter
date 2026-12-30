@@ -25,6 +25,7 @@ from .models import (
     VALUE_TIERED_VOICE_CATEGORIES,
     VOICE_LEVEL_OPTIONS,
     infer_poe2_item_class,
+    infer_voice_category,
 )
 from .tablets import is_valid_poe_mod_name
 
@@ -569,10 +570,11 @@ def _pick_sound_for_item(
     # (e.g. '星辉矿石') so high-priced items properly receive '优质/高价/超级/极品星辉矿石'.
     eng = item["engname"]
     cat = item.get("category", "")
-    cat_sounds = CATEGORY_DEFAULT_SOUNDS.get(cat)
+    voice_cat = infer_voice_category(eng, cat)
+    cat_sounds = CATEGORY_DEFAULT_SOUNDS.get(voice_cat)
     voice_level = _resolve_tier_voice_level(tier, tier_index)
     tier_cat_sound = _category_tier_sound(cat_sounds, voice_level)
-    is_value_tiered_cat = cat in VALUE_TIERED_VOICE_CATEGORIES
+    is_value_tiered_cat = voice_cat in VALUE_TIERED_VOICE_CATEGORIES
 
     item_name = str(item.get("item_name") or "").strip()
     if item_name and available_sounds:
@@ -582,6 +584,12 @@ def _pick_sound_for_item(
             dir_stem = direct_match.rsplit(".", 1)[0].lower()
             if not (is_value_tiered_cat and low_stem and dir_stem == low_stem):
                 return direct_match, default_vol
+
+    # 3A-2. Explicit curated single-item sound override (KNOWN_ITEM_SOUNDS) takes precedence over
+    # generic Track-A category voices (e.g. Liquid Verisium -> 卓越维金.mp3 instead of 合金.mp3).
+    known_hit = KNOWN_ITEM_SOUNDS.get(eng)
+    if known_hit:
+        return normalize_sound_filename(known_hit), default_vol
 
     # 3B. Track-A: Unified 5-tier live-price-driven category voice (极品/超级/高价/优质/基础) for the
     # 12 collective material families (精华/符文/灵核/雕像/预兆/液化情感/催化剂/骨骸/血脉宝石/合金/星辉矿石/赛季通货).
@@ -1296,11 +1304,6 @@ def build_stage_filter_text(
             base_shows = _base_gem_rule_shows(eng)
             if base_shows is not None and is_shown == base_shows and not floor_tid and not has_custom_media:
                 continue
-
-        # Smart delegation for conditional stage_default rules (e.g. Scroll of Wisdom AreaLevel < 25 in Campaign):
-        # If stage is ON with no floor override, let the conditional Show rule + fallback Hide rule handle it!
-        if is_shown and not floor_tid and eng in conditional_stage_show_bts:
-            continue
 
         if not is_shown:
             deferred_stage_hide_items.append((eng, item))

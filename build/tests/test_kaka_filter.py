@@ -154,9 +154,9 @@ class KaKaFilterTests(unittest.TestCase):
         self.assertEqual(by_id["tier_low"]["sound_mode"], "keep")
         self.assertEqual(by_id["tier_low"]["sound_file"], "")
         self.assertEqual(by_id["tier_low"]["font_size"], 40)
-        self.assertEqual(by_id["tier_low"]["text_color"], "255 244 214")
-        self.assertEqual(by_id["tier_low"]["border_color"], "224 182 96")
-        self.assertEqual(by_id["tier_low"]["background_color"], "56 44 28 242")
+        self.assertEqual(by_id["tier_low"]["text_color"], "235 244 252")
+        self.assertEqual(by_id["tier_low"]["border_color"], "148 184 214")
+        self.assertEqual(by_id["tier_low"]["background_color"], "32 42 54 240")
         for t in DEFAULT_PRICE_TIERS:
             self.assertFalse(t["disable_drop_sound"], f"{t['id']} should default disable_drop_sound=False")
         self.assertEqual(by_id["tier_c1"]["sound_file"], "有你想要的东西.mp3")
@@ -571,7 +571,7 @@ Show # 增幅石
         # Missing Uncut Skill Gem (Level 20) added via intl fallback (0.5D * 600E = 300E) with Chinese name!
         self.assertIn("Uncut Skill Gem (Level 20)", by_eng)
         self.assertEqual(by_eng["Uncut Skill Gem (Level 20)"]["source"], "intl_ninja")
-        self.assertEqual(by_eng["Uncut Skill Gem (Level 20)"]["item_name"], "未切割技能宝石 (20级)")
+        self.assertEqual(by_eng["Uncut Skill Gem (Level 20)"]["item_name"], "未切割的技能宝石（等级 20）")
         self.assertEqual(by_eng["Uncut Skill Gem (Level 20)"]["price_e"], 300.0)
 
     def test_sound_path_prefix_and_all_sounds_exist(self) -> None:
@@ -1952,12 +1952,12 @@ Show # 增幅石
                     r["price_mode"] = "auto"
             tmp_storage.save_config(v4_cfg)
             migrated = tmp_storage.load_config()
-            self.assertEqual(migrated["version"], 21)
+            self.assertEqual(migrated["version"], 26)
             tl = next(t for t in migrated["price_tiers"] if t["id"] == "tier_low")
             self.assertEqual(tl["sound_mode"], "keep")
             self.assertEqual(tl["voice_level"], "low")
             self.assertEqual(tl["font_size"], 40)
-            self.assertEqual(tl["background_color"], "56 44 28 242")
+            self.assertEqual(tl["background_color"], "32 42 54 240")
             for tr in migrated["price_tiers"]:
                 self.assertFalse(tr["disable_drop_sound"])
                 self.assertIn(tr.get("voice_level"), ("jackpot", "ultra", "high", "mid", "low"))
@@ -2091,7 +2091,7 @@ Show # 增幅石
 
             if st["id"] == "campaign":
                 self.assertEqual(sim_first_match(txt, "Stackable Currency", "Scroll of Wisdom", area_level=10), "Show")
-                self.assertEqual(sim_first_match(txt, "Stackable Currency", "Scroll of Wisdom", area_level=35), "Hide")
+                self.assertEqual(sim_first_match(txt, "Stackable Currency", "Scroll of Wisdom", area_level=35), "Show")
 
     def test_unified_five_tier_value_voices_and_tier_merging(self) -> None:
         """All 12 Track-A collective categories use the unified 5-tier live-price voice matrix
@@ -2268,7 +2268,7 @@ Show # 增幅石
         from core.models import DEFAULT_MARKET_STAGE_OVERRIDES, infer_poe2_item_class
 
         self.assertGreaterEqual(len(DEFAULT_MARKET_STAGE_OVERRIDES), 55)
-        self.assertLess(len(DEFAULT_MARKET_STAGE_OVERRIDES), 100)
+        self.assertLess(len(DEFAULT_MARKET_STAGE_OVERRIDES), 120)
         self.assertEqual(infer_poe2_item_class("Olroth's Crest of the Sun", "先驱徽记"), "Stackable Currency")
         self.assertEqual(infer_poe2_item_class("Abyss Tablet", "碑牌"), "Tablet")
 
@@ -2299,7 +2299,7 @@ Show # 增幅石
             "Bear Idol",
             "Panther Idol",
             "Essence of the Body",
-            "Lesser Body Rune",
+            "Body Rune",
             "Tzamoto's Soul Core of Ferocity",
             "Carapace Catalyst",
             "Glassblower's Bauble",
@@ -2359,7 +2359,7 @@ Show # 增幅石
             }
             st.save_config(v14_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 21)
+            self.assertEqual(mig["version"], 26)
             self.assertNotIn("high_value_auto_show", mig)
             # User custom Regal Shard (11000) & Bear Idol (fixed_hide) preserved untouched!
             self.assertTrue(mig["item_overrides"]["Regal Shard"]["stages"]["endgame"])
@@ -2445,11 +2445,12 @@ Show # 增幅石
         speed = next(s for s in cfg["stages"] if s["id"] == "speed")
         mf = next(s for s in cfg["stages"] if s["id"] == "mf")
 
-        # Campaign default: Scroll of Wisdom delegates to AreaLevel < 25 Show + fallback Hide
+        # Campaign default: Scroll of Wisdom ALWAYS Shows throughout Campaign (no AreaLevel < 25 hide!)
         txt_camp, _ = build_stage_filter_text(camp, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
         scroll_camp_blks = [b for b in txt_camp.split("\n\n") if '"Scroll of Wisdom"' in b]
-        self.assertTrue(any("AreaLevel < 25" in b and b.startswith("Show") for b in scroll_camp_blks))
-        self.assertTrue(any("AreaLevel" not in b and b.startswith("Hide") for b in scroll_camp_blks))
+        self.assertEqual(len(scroll_camp_blks), 1)
+        self.assertTrue(scroll_camp_blks[0].startswith("Show # [按阶段显示]"))
+        self.assertNotIn("AreaLevel < 25", scroll_camp_blks[0])
         # Untouched gems defer to rule_0140/0141/0144 (no redundant Level 18 / Support Level 3 blocks in Campaign!)
         self.assertNotIn("Uncut Skill Gem (Level 18)", txt_camp)
         self.assertNotIn("Uncut Support Gem (Level 3)", txt_camp)
@@ -2499,7 +2500,7 @@ Show # 增幅石
             }
             st.save_config(v15_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 21)
+            self.assertEqual(mig["version"], 26)
             self.assertFalse(mig["item_overrides"]["Scroll of Wisdom"]["stages"]["endgame"])
             self.assertTrue(mig["item_overrides"]["Scroll of Wisdom"]["stages"]["campaign"])
             self.assertFalse(mig["item_overrides"]["Uncut Skill Gem (Level 18)"]["stages"]["speed"])
@@ -2549,7 +2550,7 @@ Show # 增幅石
         self.assertEqual(len(exp_rows), 1)
         self.assertEqual(exp_rows[0]["engname"], "Thaumaturgic Flux (Level 15)")
         self.assertEqual(exp_rows[0]["item_name"], "秘术溶剂（等级15）")
-        self.assertEqual(exp_rows[0]["category"], "秘术溶剂")
+        self.assertEqual(exp_rows[0]["category"], "先祖秘藏")
 
         # 2. Official CN Trade2 static parser handles explicit items, Zarokh dedup, Flux/Gem levels, and skips sep/Waystones
         fake_static = {
@@ -2599,13 +2600,13 @@ Show # 增幅石
         self.assertIn("Bloodstone of Sevira", cat_by_en)
         self.assertEqual(cat_by_en["Bloodstone of Sevira"]["item_name"], "塞维拉血石")
         self.assertEqual(cat_by_en["Bloodstone of Sevira"]["icon"], "https://poe.game.qq.com/gen/image/x.png")
-        self.assertEqual(cat_by_en["Bloodstone of Sevira"]["category"], "征服者通货")
+        self.assertEqual(cat_by_en["Bloodstone of Sevira"]["category"], "征服者")
         self.assertIn("Lavish Wombgift", cat_by_en)
-        self.assertEqual(cat_by_en["Lavish Wombgift"]["category"], "孕育赠礼")
+        self.assertEqual(cat_by_en["Lavish Wombgift"]["category"], "裂隙")
         self.assertIn("Thaumaturgic Flux (Level 8)", cat_by_en)
-        self.assertEqual(cat_by_en["Thaumaturgic Flux (Level 8)"]["category"], "秘术溶剂")
+        self.assertEqual(cat_by_en["Thaumaturgic Flux (Level 8)"]["category"], "先祖秘藏")
         self.assertIn("Zarokh's Reliquary Key", cat_by_en)
-        self.assertEqual(cat_by_en["Zarokh's Reliquary Key"]["item_name"], "扎罗克的圣物厅钥匙")
+        self.assertEqual(cat_by_en["Zarokh's Reliquary Key"]["item_name"], "扎洛卡的圣物厅钥匙")
         self.assertNotIn("Waystone (Tier 15)", cat_by_en)
 
         # 3. Partial timeout resilience preserves cached intl_ninja Runes when fresh snapshot dropped them
@@ -2633,9 +2634,13 @@ Show # 增幅石
         full_snap, s_added = merge_trade2_exchange_catalog_fill_missing(preserved_snap, cat_items)
         self.assertGreaterEqual(s_added, 5)
 
-        # 4. Functional Thaumaturgic Flux 8..19 keep explicit 11000 overrides while Vision/Charging Runes use live cutoffs
-        for r_en in ("Lesser Vision Rune", "Vision Rune", "Greater Vision Rune", "Lesser Charging Rune"):
-            self.assertNotIn(r_en, DEFAULT_MARKET_STAGE_OVERRIDES)
+        # 4. Lesser Runes default to Campaign-only (10000); unpriced Vision/Greater Vision Runes align to Jianxin (11100); Flux 8..19 keep 11000
+        for r_en in ("Lesser Vision Rune", "Lesser Charging Rune"):
+            st_map = DEFAULT_MARKET_STAGE_OVERRIDES[r_en]["stages"]
+            self.assertEqual("".join("1" if st_map[k] else "0" for k in ("campaign", "endgame", "late", "speed", "mf")), "10000")
+        for r_en in ("Vision Rune", "Greater Vision Rune"):
+            st_map = DEFAULT_MARKET_STAGE_OVERRIDES[r_en]["stages"]
+            self.assertEqual("".join("1" if st_map[k] else "0" for k in ("campaign", "endgame", "late", "speed", "mf")), "11100")
         for lvl in range(8, 20):
             st_map = DEFAULT_MARKET_STAGE_OVERRIDES[f"Thaumaturgic Flux (Level {lvl})"]["stages"]
             self.assertEqual("".join("1" if st_map[k] else "0" for k in ("campaign", "endgame", "late", "speed", "mf")), "11000")
@@ -2684,12 +2689,18 @@ Show # 增幅石
             "Kulemak's Dominion",
             "Arbiter's Reach",
             "Kalisa's Crescendo",
+        ):
+            self.assertEqual(legacy_bits(eng), "11110", f"{eng} should exist in LEGACY_STATIC_MATERIAL_STAGE_OVERRIDES")
+            self.assertNotIn(eng, DEFAULT_MARKET_STAGE_OVERRIDES)
+        # Unpriced static-catalog Omens keep explicit Jianxin 11110 defaults so N/A price never leaves them ON in MF
+        for eng in (
             "Omen of Homogenising Coronation",
             "Omen of Homogenising Exaltation",
             "Omen of Corruption",
         ):
-            self.assertEqual(legacy_bits(eng), "11110", f"{eng} should exist in LEGACY_STATIC_MATERIAL_STAGE_OVERRIDES")
-            self.assertNotIn(eng, DEFAULT_MARKET_STAGE_OVERRIDES)
+            self.assertEqual(legacy_bits(eng), "11110")
+            st_map = DEFAULT_MARKET_STAGE_OVERRIDES[eng]["stages"]
+            self.assertEqual("".join("1" if st_map[k] else "0" for k in stage_order), "11110")
 
         # 2. Exact POE2 item Class inference (no alloy/splinter/incubator/pinnacle-key regressions)
         self.assertEqual(infer_poe2_item_class("Vaal Siphoner", "神庙通货"), "Incubators")
@@ -2732,7 +2743,7 @@ Show # 增幅石
             }
             st.save_config(v17_cfg)
             loaded = st.load_config()
-            self.assertEqual(loaded["version"], 21)
+            self.assertEqual(loaded["version"], 26)
             # Untouched legacy default Fenumus' Rune of Agony released cleanly to live auto
             self.assertNotIn("Fenumus' Rune of Agony", loaded["item_overrides"])
             # User-customized Charging Rune stays untouched!
@@ -2812,7 +2823,7 @@ Show # 增幅石
             }
             st.save_config(v18_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 21)
+            self.assertEqual(mig["version"], 26)
             self.assertNotIn("category_stage_cutoffs", mig)
             self.assertNotIn("high_value_auto_show", mig)
             # Untouched legacy Vorana released cleanly to live auto
@@ -2876,7 +2887,7 @@ Show # 增幅石
         """
         storage = KaKaStorage(PROJECT_ROOT)
         cfg = storage.build_default_config()
-        self.assertEqual(cfg["version"], 21)
+        self.assertEqual(cfg["version"], 26)
         self.assertNotIn("high_value_auto_show", cfg)
         self.assertNotIn("category_stage_cutoffs", cfg)
 
@@ -2981,7 +2992,7 @@ Show # 增幅石
             }
             st.save_config(v19_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 21)
+            self.assertEqual(mig["version"], 26)
             self.assertNotIn("high_value_auto_show", mig)
             self.assertNotIn("category_stage_cutoffs", mig)
             mig_st = {s["id"]: s for s in mig["stages"]}
@@ -3110,7 +3121,7 @@ Show # 增幅石
                     r["stage_actions"].pop("price_only", None)
             st.save_config(v20_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 21)
+            self.assertEqual(mig["version"], 26)
             self.assertEqual(len(mig["stages"]), 6)
             self.assertEqual(mig["stages"][3]["min_price"], 3.5)
             self.assertEqual(mig["stages"][5]["id"], "price_only")
@@ -3131,6 +3142,273 @@ Show # 增幅石
         self.assertIn('data-mcb-stage-detail="', app_js)
         self.assertIn("isStrictPriceStage", app_js)
         self.assertIn("strict-locked", app_js)
+
+    def test_v22_shard_sound_suffix_scroll_campaign_and_lesser_runes(self) -> None:
+        """v22 Accuracy & Completeness Fixes:
+        1) Shards ('富豪石碎片'/'蜕变石碎片'/'巧匠石碎片') MUST NOT falsely play full-orb voices ('富豪石.mp3' etc.),
+           while exact-match '机会石碎片' -> '机会石碎片.mp3' and suffix families ('*圣物厅钥匙', '*献祭宝珠', '*精魂宝石') still match.
+        2) Scroll of Wisdom stays Shown throughout Campaign (no AreaLevel < 25 cutoff) and Hides in Endgame+.
+        3) All 15 Lesser Runes use authentic official Tencent CN names ('次级XX符文', zero '低阶*') and default
+           to Campaign-only (10000); official CN Trade2 static calibrates intl_ninja names (Reliquary Keys, Essences, Runes).
+        """
+        from core.filter_builder import _build_base_sound_map, _build_base_sound_patterns, _pick_sound_for_item
+        from core.intl_fallback import merge_trade2_exchange_catalog_fill_missing
+        from core.models import DEFAULT_MARKET_STAGE_OVERRIDES
+        from core.zh_names import translate_item_name_zh
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        sfx = set(storage.list_sound_files())
+        bsm = _build_base_sound_map(cfg["rules"])
+        pats = _build_base_sound_patterns(cfg["rules"])
+        tier_low = next(t for t in cfg["price_tiers"] if t["id"] == "tier_low")
+
+        # 1. Shard sound matching: NO full-orb false matches!
+        for eng, zh in (
+            ("Regal Shard", "富豪石碎片"),
+            ("Transmutation Shard", "蜕变石碎片"),
+            ("Artificer's Shard", "巧匠石碎片"),
+        ):
+            sf, _ = _pick_sound_for_item(
+                {"engname": eng, "item_name": zh, "category": "通货仓库", "price_e": 0.05},
+                tier_low, bsm, 5, available_sounds=sfx, item_override=None, base_sound_patterns=pats,
+            )
+            self.assertEqual(sf, "", f"{zh} must NOT falsely match full-orb sound, got {sf!r}")
+
+        # Exact match 机会石碎片 + suffix matches 圣物厅钥匙 / 献祭宝珠 still work!
+        for eng, zh, cat, exp in (
+            ("Chance Shard", "机会石碎片", "通货仓库", "机会石碎片.mp3"),
+            ("Xesht's Reliquary Key", "薛斯的圣物厅钥匙", "地图碎片", "圣物厅钥匙.mp3"),
+            ("Yaomac's Orb of Sacrifice", "约马克之献祭宝珠", "通货仓库", "献祭宝珠.mp3"),
+        ):
+            sf, _ = _pick_sound_for_item(
+                {"engname": eng, "item_name": zh, "category": cat, "price_e": 1.0},
+                tier_low, bsm, 5, available_sounds=sfx, item_override=None, base_sound_patterns=pats,
+            )
+            self.assertEqual(sf, exp)
+
+        # 2. All 15 Lesser Runes use official CN '次级*符文' names and default to Campaign-only (10000)
+        lesser_runes_expected = {
+            "Lesser Desert Rune": "次级沙漠符文",
+            "Lesser Glacial Rune": "次级冰川符文",
+            "Lesser Storm Rune": "次级风暴符文",
+            "Lesser Iron Rune": "次级钢铁符文",
+            "Lesser Body Rune": "次级身躯符文",
+            "Lesser Mind Rune": "次级心灵符文",
+            "Lesser Rebirth Rune": "次级重生符文",
+            "Lesser Inspiration Rune": "次级启迪符文",
+            "Lesser Stone Rune": "次级磐石符文",
+            "Lesser Robust Rune": "次级健壮符文",
+            "Lesser Adept Rune": "次级行家符文",
+            "Lesser Resolve Rune": "次级坚毅符文",
+            "Lesser Ward Rune": "次级结界符文",
+            "Lesser Charging Rune": "次级充能符文",
+            "Lesser Vision Rune": "次级幻象符文",
+        }
+        stage_order = ("campaign", "endgame", "late", "speed", "mf")
+        for eng, expected_zh in lesser_runes_expected.items():
+            self.assertEqual(translate_item_name_zh(eng), expected_zh)
+            self.assertIn(eng, DEFAULT_MARKET_STAGE_OVERRIDES)
+            bits = "".join("1" if DEFAULT_MARKET_STAGE_OVERRIDES[eng]["stages"][k] else "0" for k in stage_order)
+            self.assertEqual(bits, "10000", f"{eng} should be Campaign-only (10000)")
+
+        # 3. Official CN Reliquary Keys & Essences translations
+        self.assertEqual(translate_item_name_zh("Xesht's Reliquary Key"), "薛斯的圣物厅钥匙")
+        self.assertEqual(translate_item_name_zh("The Trialmaster's Reliquary Key"), "试炼使者的圣物厅钥匙")
+        self.assertEqual(translate_item_name_zh("Ritualistic Reliquary Key"), "仪式的圣物厅钥匙")
+        self.assertEqual(translate_item_name_zh("Tangmazu's Reliquary Key"), "唐玛祖的圣物厅钥匙")
+        self.assertEqual(translate_item_name_zh("Olroth's Reliquary Key"), "欧罗什的圣物厅钥匙")
+        self.assertEqual(translate_item_name_zh("The Arbiter's Reliquary Key"), "仲裁官的圣物厅钥匙")
+        self.assertEqual(translate_item_name_zh("Zarokh's Reliquary Key"), "扎洛卡的圣物厅钥匙")
+        self.assertEqual(translate_item_name_zh("Lesser Essence of the Body"), "次级身躯精华")
+        self.assertEqual(translate_item_name_zh("Greater Essence of Flames"), "强效烈焰精华")
+
+        # 4. merge_trade2_exchange_catalog_fill_missing calibrates intl_ninja item names to official CN
+        snap_before = {
+            "items": [
+                {"engname": "Lesser Iron Rune", "item_name": "低阶钢铁符文", "category": "符文", "source": "intl_ninja", "price_e": 20.0},
+            ],
+            "categories": ["符文"],
+        }
+        cat_cn = [
+            {"engname": "Lesser Iron Rune", "item_name": "次级钢铁符文", "category": "符文", "source": "trade2_cn_static", "icon": "https://poe.game.qq.com/x.png"},
+        ]
+        merged, _ = merge_trade2_exchange_catalog_fill_missing(snap_before, cat_cn)
+        self.assertEqual(merged["items"][0]["item_name"], "次级钢铁符文")
+        # 5. All 19 Lesser Essences default to 11000 (Show in Campaign/Endgame only, Hide in Late/Speed/MF!)
+        lesser_ess_keys = [k for k in DEFAULT_MARKET_STAGE_OVERRIDES if k.startswith("Lesser Essence of ")]
+        self.assertEqual(len(lesser_ess_keys), 19)
+        for le in lesser_ess_keys:
+            bits = "".join("1" if DEFAULT_MARKET_STAGE_OVERRIDES[le]["stages"][k] else "0" for k in stage_order)
+            self.assertEqual(bits, "11000", f"{le} should hide in Late, Speed & MF (11000)")
+
+    def test_v25_audio_priority_and_stage_alignment(self) -> None:
+        """v25 fixes:
+        1) KNOWN_ITEM_SOUNDS (e.g. Liquid Verisium -> 卓越维金.mp3) takes priority over Track-A category sound (合金.mp3).
+        2) CATEGORY_DEFAULT_SOUNDS['先驱徽记'] uses 传奇维金.mp3 instead of 先驱石板.mp3.
+        3) v24 -> v25 non-destructive migration updates untouched Lesser Essences (11100 -> 11000) while preserving
+           user-customized stage patterns, and seeds Jianxin-aligned defaults for unpriced static Runes/Omens.
+        """
+        from core.filter_builder import _build_base_sound_map, _build_base_sound_patterns, _pick_sound_for_item
+        from core.models import CATEGORY_DEFAULT_SOUNDS
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        sfx = set(storage.list_sound_files())
+        bsm = _build_base_sound_map(cfg["rules"])
+        pats = _build_base_sound_patterns(cfg["rules"])
+        tier_low = next(t for t in cfg["price_tiers"] if t["id"] == "tier_low")
+
+        # 1. Liquid Verisium resolves to 卓越维金.mp3 (not 合金.mp3)
+        sf_lv, _ = _pick_sound_for_item(
+            {"engname": "Liquid Verisium", "item_name": "液态维金", "category": "合金通货", "price_e": None},
+            tier_low, bsm, 5, available_sounds=sfx, item_override=None, base_sound_patterns=pats,
+        )
+        self.assertEqual(sf_lv, "卓越维金.mp3")
+
+        # 2. 先驱徽记 category default sound is 传奇维金.mp3 across all 5 levels
+        for lvl, fname in CATEGORY_DEFAULT_SOUNDS["先驱徽记"].items():
+            self.assertEqual(fname, "传奇维金.mp3", f"先驱徽记[{lvl}] should be 传奇维金.mp3")
+
+        # 3. Non-destructive v24 -> v25 migration
+        with tempfile.TemporaryDirectory() as td:
+            st = KaKaStorage(pathlib.Path(td), bundle_root=PROJECT_ROOT)
+            v24_cfg = st.build_default_config()
+            v24_cfg["version"] = 24
+            # Simulate old v24 default (11100) on Lesser Essence of Abrasion, and user custom (10000) on Haste
+            v24_cfg["item_overrides"]["Lesser Essence of Abrasion"] = {
+                "mode": "stage_select",
+                "stages": {"campaign": True, "endgame": True, "late": True, "speed": False, "mf": False},
+            }
+            v24_cfg["item_overrides"]["Lesser Essence of Haste"] = {
+                "mode": "stage_select",
+                "stages": {"campaign": True, "endgame": False, "late": False, "speed": False, "mf": False},
+            }
+            for k in (
+                "Vision Rune",
+                "Greater Vision Rune",
+                "Omen of Homogenising Coronation",
+                "Omen of Homogenising Exaltation",
+                "Omen of Corruption",
+            ):
+                v24_cfg["item_overrides"].pop(k, None)
+            st.save_config(v24_cfg)
+
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 26)
+            # Untouched 11100 -> 11000
+            self.assertFalse(mig["item_overrides"]["Lesser Essence of Abrasion"]["stages"]["late"])
+            self.assertTrue(mig["item_overrides"]["Lesser Essence of Abrasion"]["stages"]["endgame"])
+            # User-customized 10000 preserved!
+            self.assertFalse(mig["item_overrides"]["Lesser Essence of Haste"]["stages"]["endgame"])
+            # Unpriced static defaults seeded cleanly
+            self.assertFalse(mig["item_overrides"]["Vision Rune"]["stages"]["speed"])
+            self.assertFalse(mig["item_overrides"]["Greater Vision Rune"]["stages"]["speed"])
+            self.assertFalse(mig["item_overrides"]["Omen of Corruption"]["stages"]["mf"])
+
+    def test_v26_ingame_15_categories_and_icon_repairs(self) -> None:
+        """v26 In-game 15 Currency Exchange Categories + Icon Auto-Repair:
+        1) All market items map cleanly to the exact 15 POE2 CN in-game Currency Exchange tabs in exact game order.
+        2) Voice category & POE2 Class inference remain 100% preserved across the 15 new tabs.
+        3) decode_trade2_static_icon decodes Trade2 /gen/image/<b64>/... into cdn.poe2db.tw primary + qq fallback,
+           and repairs broken /Art/2DItems/Currency/QuestItems/ (e.g. Shattered Triskelion) paths automatically.
+        """
+        from core.filter_builder import _build_base_sound_map, _build_base_sound_patterns, _pick_sound_for_item
+        from core.intl_fallback import decode_trade2_static_icon
+        from core.models import EXCHANGE_CATEGORY_ORDER, infer_poe2_item_class, normalize_exchange_category
+
+        # 1. Exact 15 in-game category placements (verified against all 9 client screenshots)
+        expected_cats = {
+            ("Divine Orb", "通货仓库"): "通货",
+            ("Cryptic Key", "通货仓库"): "通货",
+            ("Lesser Essence of Abrasion", "精华"): "精华",
+            ("Simulacrum", "地图碎片"): "惊悸迷雾",
+            ("Diluted Liquid Greed", "液化情感"): "惊悸迷雾",
+            ("Raven's Reflection", "地图碎片"): "惊悸迷雾",
+            ("Raven-Touched Shard", "渡鸦之触"): "惊悸迷雾",
+            ("Breachstone", "地图碎片"): "裂隙",
+            ("Breachlord Sac", "地图碎片"): "裂隙",
+            ("Lavish Wombgift", "孕育赠礼"): "裂隙",
+            ("Flesh Catalyst", "催化剂"): "裂隙",
+            ("Ancient Jawbone", "深渊通货"): "深渊",
+            ("Tecrod's Gaze", "凝视"): "深渊",
+            ("Omen of Abyssal Echoes", "预兆"): "深渊",
+            ("Omen of Light", "预兆"): "深渊",
+            ("Omen of Dextral Necromancy", "预兆"): "深渊",
+            ("Kulemak's Invitation", "地图碎片"): "深渊",
+            ("Vaal Cultivation Orb", "神庙通货"): "阿兹里神庙",
+            ("Yaomac's Orb of Sacrifice", "通货仓库"): "阿兹里神庙",
+            ("Jiquani's Thesis", "圣典"): "阿兹里神庙",
+            ("Guatelitzi's Thesis", "圣典"): "阿兹里神庙",
+            ("Xesht's Reliquary Key", "地图碎片"): "碎片",
+            ("Call of the Shadows", "地图碎片"): "碎片",
+            ("Origin Cradle", "地图碎片"): "碎片",
+            ("Emergent Vigour", "符文"): "符文",
+            ("Serle's Triumph", "符文"): "符文",
+            ("Omen of Gambling", "预兆"): "驱灵仪式",
+            ("Sacred Bloom", "灵核"): "驱灵仪式",
+            ("Head of the King", "地图碎片"): "驱灵仪式",
+            ("An Audience with the King", "地图碎片"): "驱灵仪式",
+            ("Soul Core of Tacati", "灵核"): "灵核",
+            ("Bat Idol", "雕像"): "雕像",
+            ("Carved Majesty", "雕像"): "雕像",
+            ("Uncut Skill Gem (Level 20)", "技能宝石"): "未切割的宝石",
+            ("Thaumaturgic Flux (Level 5)", "秘术溶剂"): "先祖秘藏",
+            ("Thaumaturgic Flux (Level 8)", "秘术溶剂"): "先祖秘藏",
+            ("Shattered Triskelion", "合金通货"): "先祖秘藏",
+            ("The Triskelion Reforged", "地图碎片"): "先祖秘藏",
+            ("Liquid Verisium", "合金通货"): "先祖秘藏",
+            ("The Runefather's Alloy", "合金通货"): "先祖秘藏",
+            ("Starlit Ore", "星辉矿石"): "先祖秘藏",
+            ("Aldur's Saga", "预兆"): "先祖秘藏",
+            ("Vorana's Crest of the Scythe", "先驱徽记"): "先祖秘藏",
+            ("Dialla's Desire", "血脉辅助宝石"): "宝石",
+            ("Sovereign Iron", "征服者通货"): "征服者",
+            ("Sevira's First Signet", "地图碎片"): "征服者",
+            ("Mark of Silas", "征服者通货"): "征服者",
+        }
+        self.assertEqual(len(EXCHANGE_CATEGORY_ORDER), 15)
+        for (eng, raw_cat), exp_cat in expected_cats.items():
+            self.assertEqual(normalize_exchange_category(eng, raw_cat), exp_cat, f"{eng} -> {exp_cat}")
+
+        # 2. Voice & Class preservation under the new 15 in-game categories
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        sfx = set(storage.list_sound_files())
+        bsm = _build_base_sound_map(cfg["rules"])
+        pats = _build_base_sound_patterns(cfg["rules"])
+        tier_d1 = next(t for t in cfg["price_tiers"] if t["id"] == "tier_d1")
+        tier_low = next(t for t in cfg["price_tiers"] if t["id"] == "tier_low")
+
+        voice_checks = [
+            ({"engname": "Flesh Catalyst", "item_name": "血肉催化剂", "category": "裂隙"}, tier_d1, 3, "高价催化剂.mp3"),
+            ({"engname": "Breachstone", "item_name": "裂隙石", "category": "裂隙"}, tier_d1, 3, "裂隙石.mp3"),
+            ({"engname": "Lavish Wombgift", "item_name": "丰裕孕育赠礼", "category": "裂隙"}, tier_low, 5, "孕育赠礼.mp3"),
+            ({"engname": "Thaumaturgic Flux (Level 10)", "item_name": "秘术溶剂（等级10）", "category": "先祖秘藏"}, tier_low, 5, "秘术溶剂.mp3"),
+            ({"engname": "Liquid Verisium", "item_name": "液态维金", "category": "先祖秘藏"}, tier_low, 5, "卓越维金.mp3"),
+            ({"engname": "Verisium", "item_name": "维金", "category": "先祖秘藏"}, tier_low, 5, ""),
+            ({"engname": "Starlit Ore", "item_name": "星辉矿石", "category": "先祖秘藏"}, tier_d1, 3, "高价星辉矿石.mp3"),
+            ({"engname": "Dialla's Desire", "item_name": "达拉的渴望", "category": "宝石"}, tier_d1, 3, "高价血脉宝石.mp3"),
+            ({"engname": "Tecrod's Gaze", "item_name": "特克罗的凝视", "category": "深渊"}, tier_d1, 3, "高价符文.mp3"),
+            ({"engname": "Ancient Jawbone", "item_name": "远古颚骨", "category": "深渊"}, tier_d1, 3, "高价骨骸.mp3"),
+        ]
+        for it, tr, tidx, exp_sf in voice_checks:
+            sf, _ = _pick_sound_for_item(it, tr, bsm, tidx, available_sounds=sfx, item_override=None, base_sound_patterns=pats)
+            self.assertEqual(sf, exp_sf, f"{it['item_name']} under {it['category']} should play {exp_sf}")
+
+        self.assertEqual(infer_poe2_item_class("Dialla's Desire", "宝石"), "Support Gem")
+        self.assertEqual(infer_poe2_item_class("Shattered Triskelion", "碎片"), "Map Fragments")
+        self.assertEqual(infer_poe2_item_class("Emergent Vigour", "符文"), "Augment")
+
+        # 3. Trade2 static icon decoding (cdn.poe2db.tw primary + poe.game.qq.com fallback)
+        raw_flux_img = "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXhwZWRpdGlvbjIvRXhwZWRpdGlvbkdlbUN1cnJlbmN5Iiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/51fec6d0d5/ExpeditionGemCurrency.png"
+        prim, fb = decode_trade2_static_icon(raw_flux_img)
+        self.assertEqual(prim, "https://cdn.poe2db.tw/image/Art/2DItems/Currency/Expedition2/ExpeditionGemCurrency.webp")
+        self.assertEqual(fb, f"https://poe.game.qq.com{raw_flux_img}")
+
+        raw_tris_img = "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvUXVlc3RJdGVtcy9EYW1hZ2VkS2FsZ3V1cmFuVHJpc2tlbGxpb24iLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/1acf3960cf/DamagedKalguuranTriskellion.png"
+        prim_t, _ = decode_trade2_static_icon(raw_tris_img)
+        self.assertEqual(prim_t, "https://cdn.poe2db.tw/image/Art/2DItems/QuestItems/DamagedKalguuranTriskellion.webp")
 
 
 if __name__ == "__main__":
