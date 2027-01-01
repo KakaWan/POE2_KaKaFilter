@@ -1,8 +1,7 @@
-"""Build standalone zero-dependency Windows EXEs for KaKa Filter via PyInstaller.
+"""Build standalone zero-dependency Windows EXE for KaKa Filter via PyInstaller.
 
 Outputs to <project_root>/dist/卡卡过滤_v{APP_VERSION}/:
-  1. 卡卡过滤.exe           (--onefile --noconsole, Web UI studio + bundled web & sounds)
-  2. 一键更新卡卡过滤.exe   (--onefile --console, one-click market price update & filter build)
+  - 卡卡过滤_{APP_VERSION}.exe  (--onefile --noconsole, Web UI studio + bundled web & sounds + CLI `update`)
 """
 
 from __future__ import annotations
@@ -158,14 +157,17 @@ def main() -> int:
         "test",
     ]
 
-    # 1. 卡卡过滤.exe (windowless web studio launcher + background server + bundled web/sounds/template/LICENSE/base_items)
-    print("\n=== [1/2] 正在打包 卡卡过滤.exe ===")
+    exe_stem = f"卡卡过滤_{APP_VERSION}"
+    exe_filename = f"{exe_stem}.exe"
+
+    # Build single standalone EXE (windowless web studio + bundled web/sounds/template/LICENSE/base_items + CLI `update`)
+    print(f"\n=== 正在打包 {exe_filename} ===")
     _run_pyinstaller(
         [
             *common,
             "--noconsole",
             "--name",
-            "卡卡过滤",
+            exe_stem,
             "--add-data",
             tpl_arg,
             "--add-data",
@@ -180,21 +182,14 @@ def main() -> int:
         ]
     )
 
-    # 2. 一键更新卡卡过滤.exe (console one-click updater + bundled sounds/template)
-    print("\n=== [2/2] 正在打包 一键更新卡卡过滤.exe ===")
-    _run_pyinstaller(
-        [
-            *common,
-            "--console",
-            "--name",
-            "一键更新卡卡过滤",
-            "--add-data",
-            tpl_arg,
-            "--add-data",
-            sfx_arg,
-            str(PROJECT_ROOT / "server" / "updater_entry.py"),
-        ]
-    )
+    # Remove any legacy unversioned / standalone updater EXEs left in DIST_DIR
+    for stale_name in ("卡卡过滤.exe", "一键更新卡卡过滤.exe"):
+        stale_path = DIST_DIR / stale_name
+        if stale_path.is_file():
+            try:
+                stale_path.unlink()
+            except OSError:
+                pass
 
     # Copy companion user guide & LICENSE into the versioned release folder
     for doc_name in ("使用教程.txt", "LICENSE"):
@@ -208,10 +203,9 @@ def main() -> int:
     print("\n" + "=" * 60)
     print(f"  独立单文件 EXE 打包完成！（v{APP_VERSION}）")
     print(f"  输出目录: {DIST_DIR}")
-    for exe_name in ("卡卡过滤.exe", "一键更新卡卡过滤.exe"):
-        p = DIST_DIR / exe_name
-        mb = p.stat().st_size / (1024 * 1024) if p.exists() else 0.0
-        print(f"  -> {p}  ({mb:.2f} MB)")
+    p = DIST_DIR / exe_filename
+    mb = p.stat().st_size / (1024 * 1024) if p.exists() else 0.0
+    print(f"  -> {p}  ({mb:.2f} MB)")
     print("=" * 60)
     return 0
 

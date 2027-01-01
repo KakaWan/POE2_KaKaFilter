@@ -325,7 +325,7 @@ window.KAKA_I18N = {
     toastImported: "已导入 {n} 条规则",
     toastResetTiers: "已恢复默认配色",
     toastServerStopped: "服务已停止，当前页面已切换为只读浏览模式",
-    stoppedBannerText: "服务已停止 — 当前仅允许翻看浏览，禁止修改或更新过滤文件（不影响游戏游玩），如需编辑请重新双击打开「卡卡过滤.exe」或启动脚本。",
+    stoppedBannerText: "服务已停止 — 当前仅允许翻看浏览，禁止修改或更新过滤文件（不影响游戏游玩），如需编辑请重新双击打开「卡卡过滤_0.3.3.exe」或启动脚本。",
     toastCopied: "已复制",
     stageShort: { campaign: "剧", endgame: "异", late: "后", speed: "速", mf: "宝", price_only: "价" },
     statsPinned: "固定单品",
@@ -433,7 +433,7 @@ window.KAKA_I18N = {
           {
             badge: "搭配 1",
             title: "懒人日常最省事玩法（推荐）",
-            text: "第一次打开网页调好配色与门槛，点一次「更新物价并生成」。以后每天上线前无需开网页，直接双击 <strong>「一键更新卡卡过滤.exe」</strong>，几秒更新完进游戏点「重新载入」即可开刷。",
+            text: "双击 <strong>「卡卡过滤_0.3.3.exe」</strong> 打开网页，直接点右上角「更新物价并生成」，几秒更新完进游戏点「重新载入」即可开刷；平时顺手就能改配色、门槛、阶段开关和按阶段条件（进阶玩家也可用命令行 <code>卡卡过滤_0.3.3.exe update</code> 静默更新）。",
           },
           {
             badge: "搭配 2",
@@ -1254,7 +1254,7 @@ window.KAKA_I18N = {
           {
             badge: "Combo 1",
             title: "Effortless daily routine",
-            text: "Tune your colors and cutoffs once here, then each day before playing simply double-click <strong>一键更新卡卡过滤.exe</strong> and hit Reload in-game.",
+            text: "Double-click <strong>卡卡过滤_0.3.3.exe</strong> to open the Web Studio, click <strong>Update & Generate</strong>, and hit Reload in-game (power users can also run <code>卡卡过滤_0.3.3.exe update</code> from the command line).",
           },
           {
             badge: "Combo 2",
