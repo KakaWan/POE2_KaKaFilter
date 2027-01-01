@@ -25,6 +25,7 @@ from .intl_fallback import (
     preserve_cached_items_on_partial_failure,
 )
 from .models import (
+    APP_VERSION,
     BASE_TYPE_ALIASES,
     BRAND_NAME_ZH,
     BUILTIN_STAGE_IDS,
@@ -33,6 +34,8 @@ from .models import (
     DEFAULT_MARKET_STAGE_OVERRIDES,
     DEFAULT_PRICE_TIERS,
     DROPDOWN_OPTIONS,
+    GITHUB_RELEASES_URL,
+    GITHUB_REPO_URL,
     KNOWN_ITEM_SOUNDS,
     MAX_STAGES,
     PRICE_API_URL,
@@ -43,6 +46,13 @@ from .models import (
 from .pricing import fetch_market_prices
 from .storage import KaKaStorage
 from .tablets import DEFAULT_TABLET_API_BASE, fetch_cn_tablet_market
+from .updater import (
+    AppUpdateManager,
+    detect_download_dir_presets,
+    open_folder_in_explorer,
+    pick_folder_via_windows_dialog,
+    resolve_update_download_dir,
+)
 
 
 class RateLimitExceededError(RuntimeError):
@@ -63,6 +73,7 @@ class KaKaFilterService:
         bundle_root: pathlib.Path | None = None,
     ) -> None:
         self.storage = KaKaStorage(project_root, bundle_root=bundle_root)
+        self.updater = AppUpdateManager(APP_VERSION)
         self._config_lock = threading.RLock()
         self._catalog_lock = threading.Lock()
 
@@ -108,9 +119,21 @@ class KaKaFilterService:
             if fallback_lg not in cached_leagues:
                 cached_leagues.append(fallback_lg)
 
+        app_upd_cfg = config.get("app_update") if isinstance(config.get("app_update"), dict) else {}
+        resolved_upd_dir = resolve_update_download_dir(
+            app_upd_cfg.get("download_dir"),
+            self.storage.project_root,
+        )
+
         return {
+            "app_version": APP_VERSION,
+            "github_repo_url": GITHUB_REPO_URL,
+            "github_releases_url": GITHUB_RELEASES_URL,
             "config": config,
             "resolved_output_dir": str(self.storage.resolve_output_dir(config.get("output_dir"))),
+            "resolved_update_download_dir": str(resolved_upd_dir),
+            "update_download_presets": detect_download_dir_presets(self.storage.project_root),
+            "app_update_state": self.updater.get_state(),
             "prices": price_cache,
             "rate_limit": self.storage.rate_limiter.status(),
             "dropdown_options": {
@@ -141,6 +164,8 @@ class KaKaFilterService:
             fresh = self.storage.build_default_config()
             fresh["output_dir"] = current.get("output_dir") or fresh["output_dir"]
             fresh["language"] = current.get("language") or "zh"
+            if isinstance(current.get("app_update"), dict):
+                fresh["app_update"] = {**fresh["app_update"], **current["app_update"]}
             self.storage.save_config(fresh)
             return fresh
 
@@ -308,6 +333,9 @@ class KaKaFilterService:
                 sc = r.get("stage_conditions")
                 if isinstance(sc, dict) and tpl_id in sc:
                     sc[new_id] = copy.deepcopy(sc[tpl_id])
+                scr = r.get("stage_condition_rows")
+                if isinstance(scr, dict) and tpl_id in scr:
+                    scr[new_id] = copy.deepcopy(scr[tpl_id])
 
             # Clone per-stage checkboxes on stage_select market items
             for ov in (current.get("item_overrides") or {}).values():
@@ -350,6 +378,9 @@ class KaKaFilterService:
                 sc = r.get("stage_conditions")
                 if isinstance(sc, dict):
                     sc.pop(sid, None)
+                scr = r.get("stage_condition_rows")
+                if isinstance(scr, dict):
+                    scr.pop(sid, None)
 
             for ov in (current.get("item_overrides") or {}).values():
                 if isinstance(ov, dict) and isinstance(ov.get("stages"), dict):
@@ -396,6 +427,10 @@ class KaKaFilterService:
                 if isinstance(sc, dict):
                     for sid in to_delete:
                         sc.pop(sid, None)
+                scr = r.get("stage_condition_rows")
+                if isinstance(scr, dict):
+                    for sid in to_delete:
+                        scr.pop(sid, None)
 
             for ov in (current.get("item_overrides") or {}).values():
                 if isinstance(ov, dict) and isinstance(ov.get("stages"), dict):
@@ -694,4 +729,147 @@ class KaKaFilterService:
             "filename": stage["filename"],
             "stats": stats,
             "content": content,
+        }
+
+    # ---------------- App Release Update Checker & Downloader ----------------
+
+    def _resolve_current_update_dir(self, override_dir: str | None = None) -> pathlib.Path:
+        if override_dir is not None and str(override_dir).strip() != "":
+            raw = str(override_dir).strip()
+        else:
+            cfg = self.storage.load_config()
+            upd = cfg.get("app_update") if isinstance(cfg.get("app_update"), dict) else {}
+            raw = str(upd.get("download_dir") or "auto")
+        return resolve_update_download_dir(raw, self.storage.project_root)
+
+    def get_app_update_status(self) -> dict[str, Any]:
+        resolved = self._resolve_current_update_dir()
+        return {
+            "ok": True,
+            "app_version": APP_VERSION,
+            "github_repo_url": GITHUB_REPO_URL,
+            "github_releases_url": GITHUB_RELEASES_URL,
+            "resolved_update_download_dir": str(resolved),
+            "update_download_presets": detect_download_dir_presets(self.storage.project_root),
+            "state": self.updater.get_state(),
+        }
+
+    def check_app_update(self) -> dict[str, Any]:
+        release = self.updater.check_now()
+        resolved = self._resolve_current_update_dir()
+        return {
+            "ok": bool(release.get("ok")),
+            "app_version": APP_VERSION,
+            "release": release,
+            "state": self.updater.get_state(),
+            "resolved_update_download_dir": str(resolved),
+        }
+
+    def start_app_update_download(
+        self,
+        download_url: str | None = None,
+        filename: str | None = None,
+        download_dir: str | None = None,
+        expected_size: int | None = None,
+    ) -> dict[str, Any]:
+        # Persist custom download_dir if provided
+        if download_dir is not None:
+            clean_dir = str(download_dir).strip() or "auto"
+            with self._config_lock:
+                cfg = self.storage.load_config()
+                upd = cfg.get("app_update") if isinstance(cfg.get("app_update"), dict) else {}
+                if upd.get("download_dir") != clean_dir:
+                    upd["download_dir"] = clean_dir
+                    cfg["app_update"] = upd
+                    self.storage.save_config(cfg)
+
+        dest_dir = self._resolve_current_update_dir(download_dir)
+        url = str(download_url or "").strip()
+        fname = str(filename or "").strip()
+        size_val = int(expected_size or 0)
+        sha256_val = ""
+
+        if not url:
+            st = self.updater.get_state()
+            rel = st.get("release")
+            if not rel or not rel.get("ok"):
+                rel = self.updater.check_now()
+            rec = (rel or {}).get("recommended_asset")
+            if not isinstance(rec, dict) or not rec.get("download_url"):
+                raise ValueError("当前 Release 未找到可下载的压缩包，请前往 GitHub Releases 页面查看。")
+            url = str(rec["download_url"])
+            if not fname:
+                fname = str(rec.get("name") or "")
+            if size_val <= 0:
+                size_val = int(rec.get("size") or 0)
+            sha256_val = str(rec.get("sha256") or "")
+        else:
+            # Match asset metadata if user passed download_url from release assets
+            rel = (self.updater.get_state().get("release") or {})
+            for a in rel.get("assets") or []:
+                if isinstance(a, dict) and a.get("download_url") == url:
+                    if not fname:
+                        fname = str(a.get("name") or "")
+                    if size_val <= 0:
+                        size_val = int(a.get("size") or 0)
+                    sha256_val = str(a.get("sha256") or "")
+                    break
+            if not fname:
+                fname = url.rstrip("/").split("/")[-1] or "POE2_KaKaFilter-update.zip"
+
+        dl = self.updater.start_download(
+            download_url=url,
+            dest_dir=dest_dir,
+            filename=fname,
+            expected_size=size_val,
+            expected_sha256=sha256_val,
+        )
+        return {
+            "ok": True,
+            "download": dl,
+            "resolved_update_download_dir": str(dest_dir),
+            "state": self.updater.get_state(),
+        }
+
+    def open_update_download_dir(
+        self,
+        download_dir: str | None = None,
+        select_downloaded: bool = False,
+    ) -> dict[str, Any]:
+        dl = self.updater.get_state().get("download") or {}
+        select_path: pathlib.Path | None = None
+        if select_downloaded and dl.get("dest_path"):
+            cand = pathlib.Path(str(dl["dest_path"]))
+            if cand.exists():
+                select_path = cand
+        target_dir = (
+            select_path.parent
+            if select_path is not None
+            else self._resolve_current_update_dir(download_dir)
+        )
+        open_folder_in_explorer(target_dir, select_file=select_path)
+        return {"ok": True, "path": str(select_path or target_dir)}
+
+    def pick_update_download_dir(self, current_dir: str | None = None) -> dict[str, Any]:
+        init_dir = self._resolve_current_update_dir(current_dir)
+        chosen = pick_folder_via_windows_dialog(init_dir)
+        if not chosen:
+            return {
+                "ok": True,
+                "cancelled": True,
+                "path": "",
+                "resolved_update_download_dir": str(init_dir),
+            }
+        with self._config_lock:
+            cfg = self.storage.load_config()
+            upd = cfg.get("app_update") if isinstance(cfg.get("app_update"), dict) else {}
+            upd["download_dir"] = chosen
+            cfg["app_update"] = upd
+            self.storage.save_config(cfg)
+        resolved = self._resolve_current_update_dir(chosen)
+        return {
+            "ok": True,
+            "cancelled": False,
+            "path": chosen,
+            "resolved_update_download_dir": str(resolved),
         }

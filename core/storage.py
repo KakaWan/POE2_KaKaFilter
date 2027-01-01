@@ -9,9 +9,11 @@ import pathlib
 import shutil
 from typing import Any
 
+from .cn_catalog_patch import apply_cn_catalog_translations
 from .filter_parser import parse_multistage_reference_filters
 from .models import (
     BRAND_NAME_ZH,
+    DEFAULT_APP_UPDATE,
     DEFAULT_DATA_SOURCES,
     DEFAULT_HIGH_VALUE_AUTO_SHOW,
     DEFAULT_MARKET_STAGE_OVERRIDES,
@@ -27,6 +29,7 @@ from .models import (
     SUPPORTED_AUDIO_EXTENSIONS,
 )
 from .rate_limit import PriceUpdateRateLimiter
+from .rule_notes import BUILTIN_RULE_NOTES
 from .runtime_paths import get_bundle_root
 
 
@@ -240,7 +243,9 @@ class KaKaStorage:
                             best_rank = rank
             except (OSError, json.JSONDecodeError):
                 continue
-        return best if best is not None else {"version": 1, "classes": [], "items": [], "uniques": []}
+        if best is not None:
+            return apply_cn_catalog_translations(best)
+        return {"version": 1, "classes": [], "items": [], "uniques": []}
 
     def save_base_items_catalog(self, catalog: dict[str, Any]) -> None:
         """Persist updated POE2 equipment & item catalog atomically under writable data_dir."""
@@ -299,6 +304,9 @@ class KaKaStorage:
                     sc = r.get("stage_conditions")
                     if isinstance(sc, dict) and "mf" in sc and "price_only" not in sc:
                         sc["price_only"] = copy.deepcopy(sc["mf"])
+                    rid = str(r.get("id") or "")
+                    if not str(r.get("note") or "").strip() and rid in BUILTIN_RULE_NOTES:
+                        r["note"] = BUILTIN_RULE_NOTES[rid]
                 return rules
             except (OSError, json.JSONDecodeError):
                 pass
@@ -306,12 +314,13 @@ class KaKaStorage:
 
     def build_default_config(self) -> dict[str, Any]:
         return {
-            "version": 26,
+            "version": 27,
             "language": "zh",
             "api_url": PRICE_API_URL,
             "display_unit": "d",
             "output_dir": "auto",
             "replace_sounds_on_update": False,
+            "app_update": copy.deepcopy(DEFAULT_APP_UPDATE),
             "data_sources": copy.deepcopy(DEFAULT_DATA_SOURCES),
             "stages": copy.deepcopy(DEFAULT_STAGES),
             "price_tiers": copy.deepcopy(DEFAULT_PRICE_TIERS),
@@ -1155,8 +1164,115 @@ class KaKaStorage:
             data["version"] = 26
             changed = True
 
-        if changed and int(data.get("version") or 0) < 26:
-            data["version"] = 26
+        # Clean up legacy confusing '兜底' suffixes, backfill explicit AreaLevel & plain-language notes
+        legacy_title_renames = {
+            "知识卷轴(25级以上兜底)": "知识卷轴(25级以上)",
+            "先驱石板(其余兜底)": "其余先驱石板",
+            "魔法装备(40级后兜底)": "魔法装备(40级以上)",
+            "普通装备(20级后兜底)": "普通装备(20级以上)",
+        }
+        explicit_area_levels = {
+            "rule_0030": "AreaLevel >= 25",
+            "rule_0221": "AreaLevel >= 40",
+            "rule_0224": "AreaLevel >= 20",
+        }
+        if isinstance(rules, list):
+            for r in rules:
+                if not isinstance(r, dict):
+                    continue
+                rid = str(r.get("id") or "")
+                old_t = str(r.get("title") or "")
+                if old_t in legacy_title_renames:
+                    r["title"] = legacy_title_renames[old_t]
+                    changed = True
+                if not str(r.get("note") or "").strip() and rid in BUILTIN_RULE_NOTES:
+                    r["note"] = BUILTIN_RULE_NOTES[rid]
+                    changed = True
+                if rid in explicit_area_levels and not r.get("condition_rows"):
+                    conds = r.get("extra_conditions")
+                    if not isinstance(conds, list):
+                        conds = []
+                        r["extra_conditions"] = conds
+                    if not any(isinstance(c, str) and c.strip().startswith("AreaLevel") for c in conds):
+                        conds.insert(0, explicit_area_levels[rid])
+                        changed = True
+                # Tighten regular white gear in speed & mf to ItemLevel >= 82 (non-destructive if user customized condition_rows)
+                if rid == "rule_0188" and not r.get("condition_rows"):
+                    sc = r.get("stage_conditions")
+                    if isinstance(sc, dict) and sc.get("speed") == ["Rarity Normal", "Corrupted False", "ItemLevel >= 81"]:
+                        sc["speed"] = ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"]
+                        if r.get("note") == "双子弓、湮灭弓等 83 种热门白色做装底材，按阶段自动提高物等要求（剧情 50+、异界 65+、后期 80+、速刷 81+、打宝 82+），全阶段显示。":
+                            r["note"] = BUILTIN_RULE_NOTES["rule_0188"]
+                        changed = True
+                if rid == "rule_0206" and not r.get("condition_rows"):
+                    sc = r.get("stage_conditions")
+                    if not isinstance(sc, dict):
+                        sc = {}
+                        r["stage_conditions"] = sc
+                    if r.get("extra_conditions") == ["Rarity Normal", "ItemLevel >= 75"] and not sc:
+                        sc["speed"] = ["Rarity Normal", "ItemLevel >= 82"]
+                        sc["mf"] = ["Rarity Normal", "ItemLevel >= 82"]
+                        sc["price_only"] = ["Rarity Normal", "ItemLevel >= 82"]
+                        if r.get("note") == "75 物等以上的太阳项链、黄金项链等 3 种高价值白色首饰，全阶段显示。":
+                            r["note"] = BUILTIN_RULE_NOTES["rule_0206"]
+                        changed = True
+
+        # v27 migration: sync curated v0.3.3 stage filter defaults without overwriting user custom edits
+        if int(data.get("version") or 0) < 27:
+            overrides_v27 = data.get("item_overrides")
+            if isinstance(overrides_v27, dict):
+                old_11110 = {"campaign": True, "endgame": True, "late": True, "speed": True, "mf": False}
+                old_11100 = {"campaign": True, "endgame": True, "late": True, "speed": False, "mf": False}
+                for eng in ("Arcanist's Etcher", "Greater Jeweller's Orb", "Artificer's Orb", "Blacksmith's Whetstone"):
+                    cur = overrides_v27.get(eng)
+                    if isinstance(cur, dict) and cur.get("mode") == "stage_select":
+                        st_m = cur.get("stages") or {}
+                        if all(bool(st_m.get(k, True)) == v for k, v in old_11110.items()):
+                            cur["stages"] = copy.deepcopy(DEFAULT_MARKET_STAGE_OVERRIDES[eng]["stages"])
+                vs_cur = overrides_v27.get("Vaal Siphoner")
+                if isinstance(vs_cur, dict) and vs_cur.get("mode") == "stage_select":
+                    st_m = vs_cur.get("stages") or {}
+                    has_extra = any(k not in ("mode", "stages") for k in vs_cur)
+                    if not has_extra and all(bool(st_m.get(k, True)) == v for k, v in old_11100.items()):
+                        overrides_v27.pop("Vaal Siphoner", None)
+                for eng in (
+                    "Adept Rune",
+                    "Ancient Diluted Liquid Greed",
+                    "Ancient Diluted Liquid Ire",
+                    "Ancient Rune of Animosity",
+                    "Ancient Rune of Detonation",
+                    "Ancient Rune of Prowess",
+                    "Armourer's Scrap",
+                    "Body Rune",
+                    "Diluted Liquid Ire",
+                    "Gemcutter's Prism",
+                    "Glassblower's Bauble",
+                    "Greater Adept Rune",
+                    "Greater Body Rune",
+                    "Greater Charging Rune",
+                    "Greater Resolve Rune",
+                    "Iron Rune",
+                    "Lady Hestra's Rune of Winter",
+                    "Omen of Answered Prayers",
+                    "Omen of Bartering",
+                    "Omen of Dextral Exaltation",
+                    "Omen of Greater Exaltation",
+                    "Omen of Refreshment",
+                    "Perfect Rebirth Rune",
+                    "Perfect Vision Rune",
+                    "Robust Rune",
+                    "Stone Rune",
+                    "Warding Rune of Courage",
+                    "Warding Rune of Protection",
+                    "Warding Rune of Symbiosis",
+                ):
+                    if eng not in overrides_v27 and eng in DEFAULT_MARKET_STAGE_OVERRIDES:
+                        overrides_v27[eng] = copy.deepcopy(DEFAULT_MARKET_STAGE_OVERRIDES[eng])
+            data["version"] = 27
+            changed = True
+
+        if changed and int(data.get("version") or 0) < 27:
+            data["version"] = 27
         return changed
 
     def load_config(self) -> dict[str, Any]:
@@ -1170,10 +1286,10 @@ class KaKaStorage:
                 # Fill any newly added keys gracefully
                 defaults = self.build_default_config()
                 for k, v in defaults.items():
-                    if k == "data_sources" and isinstance(data.get(k), dict):
-                        merged_ds = copy.deepcopy(v)
-                        merged_ds.update(data[k])
-                        data[k] = merged_ds
+                    if k in ("data_sources", "app_update") and isinstance(data.get(k), dict):
+                        merged_dict = copy.deepcopy(v)
+                        merged_dict.update(data[k])
+                        data[k] = merged_dict
                     else:
                         data.setdefault(k, v)
                 if self._migrate_config_for_late_stage(data):

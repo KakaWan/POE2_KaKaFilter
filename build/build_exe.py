@@ -1,6 +1,6 @@
 """Build standalone zero-dependency Windows EXEs for KaKa Filter via PyInstaller.
 
-Outputs to <project_root>/dist/:
+Outputs to <project_root>/dist/卡卡过滤_v{APP_VERSION}/:
   1. 卡卡过滤.exe           (--onefile --noconsole, Web UI studio + bundled web & sounds)
   2. 一键更新卡卡过滤.exe   (--onefile --console, one-click market price update & filter build)
 """
@@ -15,8 +15,13 @@ import sys
 import zlib
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from core.models import APP_VERSION  # noqa: E402
+
 BUILD_DIR = PROJECT_ROOT / "build_exe_tmp"
-DIST_DIR = PROJECT_ROOT / "dist"
+DIST_DIR = PROJECT_ROOT / "dist" / f"卡卡过滤_v{APP_VERSION}"
 ICON_PATH = BUILD_DIR / "kaka_icon.ico"
 
 
@@ -191,11 +196,18 @@ def main() -> int:
         ]
     )
 
+    # Copy companion user guide & LICENSE into the versioned release folder
+    for doc_name in ("使用教程.txt", "LICENSE"):
+        src_doc = PROJECT_ROOT / doc_name
+        if src_doc.is_file():
+            shutil.copy2(src_doc, DIST_DIR / doc_name)
+
     # Clean up temporary build workspace
     shutil.rmtree(BUILD_DIR, ignore_errors=True)
 
     print("\n" + "=" * 60)
-    print("  独立单文件 EXE 打包完成！")
+    print(f"  独立单文件 EXE 打包完成！（v{APP_VERSION}）")
+    print(f"  输出目录: {DIST_DIR}")
     for exe_name in ("卡卡过滤.exe", "一键更新卡卡过滤.exe"):
         p = DIST_DIR / exe_name
         mb = p.stat().st_size / (1024 * 1024) if p.exists() else 0.0

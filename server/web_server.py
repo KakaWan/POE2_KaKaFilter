@@ -231,6 +231,9 @@ def create_server(
                 if path == "/api/base-items":
                     self._send_json(HTTPStatus.OK, service.storage.load_base_items_catalog())
                     return
+                if path == "/api/app-update/status":
+                    self._send_json(HTTPStatus.OK, service.get_app_update_status())
+                    return
                 if path == "/api/preview":
                     stage_id = (query.get("stage") or ["campaign"])[0]
                     self._send_json(HTTPStatus.OK, service.preview_stage(stage_id))
@@ -384,6 +387,41 @@ def create_server(
                         replace_sounds = bool(replace_sounds)
                     result = service.regenerate_filters_only(replace_sounds=replace_sounds)
                     self._send_json(HTTPStatus.OK, {"ok": True, **result})
+                    return
+
+                if path == "/api/app-update/check":
+                    result = service.check_app_update()
+                    self._send_json(HTTPStatus.OK, result)
+                    return
+
+                if path == "/api/app-update/download":
+                    body = self._read_json_body()
+                    if isinstance(body.get("config"), dict):
+                        service.save_config(body["config"])
+                    result = service.start_app_update_download(
+                        download_url=body.get("download_url"),
+                        filename=body.get("filename"),
+                        download_dir=body.get("download_dir"),
+                        expected_size=body.get("expected_size"),
+                    )
+                    self._send_json(HTTPStatus.OK, result)
+                    return
+
+                if path == "/api/app-update/open-dir":
+                    body = self._read_json_body()
+                    result = service.open_update_download_dir(
+                        download_dir=body.get("download_dir"),
+                        select_downloaded=bool(body.get("select_downloaded")),
+                    )
+                    self._send_json(HTTPStatus.OK, result)
+                    return
+
+                if path == "/api/app-update/pick-dir":
+                    body = self._read_json_body()
+                    result = service.pick_update_download_dir(
+                        current_dir=body.get("download_dir"),
+                    )
+                    self._send_json(HTTPStatus.OK, result)
                     return
 
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown API endpoint: {path}"})

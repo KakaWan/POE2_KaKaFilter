@@ -13,8 +13,10 @@
     <header class="topbar">
       <div class="topbar-left">
         <div class="brand">
-          <div class="brand-sigil">卡</div>
+          <img class="brand-logo" src="/logo.svg" alt="卡卡过滤" />
           <span class="brand-name" data-i18n="appTitle">卡卡过滤</span>
+          <span id="appVersionBadge" class="version-pill" data-i18n-title="tipAppVersion">v0.3.3</span>
+          <button id="brandUpdateHint" class="brand-update-hint hidden" type="button" data-i18n-title="tipTopUpdateBadge"></button>
         </div>
 
         <nav class="nav-tabs" role="tablist">
@@ -266,10 +268,15 @@
                   <th class="col-idx" style="width: 48px;" data-i18n="colIndex">序号</th>
                   <th style="width: 110px;" data-i18n="colSection" data-i18n-title="tipRuleSectionFilter">分类</th>
                   <th style="width: 175px;" data-i18n="colRuleName">规则名称</th>
-                  <th style="width: 145px;" data-i18n="colPriceMode" data-i18n-title="tipRuleMode">联动模式</th>
+                  <th style="width: 130px;" data-i18n="colPriceMode" data-i18n-title="tipRuleMode">联动模式</th>
                   <th style="width: 180px;" data-i18n="colStageToggles" data-i18n-title="tipStageToggles">阶段</th>
-                  <th style="width: 210px;" data-i18n="colMatchCond" data-i18n-title="tipColMatchCond">条件</th>
-                  <th style="width: 390px;" data-i18n="colStyleQuick" data-i18n-title="tipColStyleQuick">样式与音效</th>
+                  <th style="width: 265px;" data-i18n-title="tipColMatchCond">
+                    <div class="th-cond-head">
+                      <span data-i18n="colMatchCond">条件</span>
+                      <select id="ruleCondStageSelect" class="select select-xs th-stage-select" data-i18n-title="tipRuleCondStageSelect"></select>
+                    </div>
+                  </th>
+                  <th style="width: 360px;" data-i18n="colStyleQuick" data-i18n-title="tipColStyleQuick">样式与音效</th>
                   <th style="width: 56px;text-align:center;" data-i18n="colOps" data-i18n-title="tipColOps">操作</th>
                 </tr>
               </thead>
@@ -356,6 +363,43 @@
                 <span data-i18n="lblReplaceSoundsOnUpdate">更新物价并生成时，覆盖替换目标目录中的已有语音文件</span>
               </label>
               <div class="resolved-line" id="soundSyncModeHint"></div>
+            </div>
+
+            <!-- App Version Check & GitHub Release Downloader -->
+            <div id="settingsAppUpdateSection" class="settings-section">
+              <div class="settings-section-head">
+                <h3 data-i18n="settingsAppUpdateTitle">版本检查与软件更新</h3>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <a id="linkGithubReleases" class="btn btn-sm btn-ghost" href="https://github.com/KakaWan/POE2_KaKaFilter/releases" target="_blank" rel="noopener noreferrer" data-i18n="btnOpenGithubReleases">GitHub Releases ↗</a>
+                  <button id="btnCheckAppUpdate" class="btn btn-sm btn-primary" type="button" data-i18n="btnCheckAppUpdate" data-i18n-title="tipCheckAppUpdate">立即检查更新</button>
+                </div>
+              </div>
+              <div id="settingsUpdateStatusBar" class="update-status-row"></div>
+              <label class="settings-check-row" data-i18n-title="tipAutoCheckUpdate">
+                <input id="chkAutoCheckUpdate" type="checkbox" />
+                <span data-i18n="lblAutoCheckUpdate">启动网页时自动检查 GitHub Release 新版本并提醒下载</span>
+              </label>
+              <div class="ctrl" style="margin-top:6px;">
+                <label data-i18n="lblUpdateDownloadDir">更新压缩包下载目录</label>
+                <div class="path-row">
+                  <input id="updateDownloadDirInput" class="input" style="flex:1;min-width:260px;" type="text" data-i18n-title="tipUpdateDownloadDir" />
+                  <button id="btnPickUpdateDir" class="btn btn-sm" type="button" data-i18n="btnPickFolder" data-i18n-title="tipPickUpdateDir">选择文件夹</button>
+                  <button id="btnOpenUpdateDir" class="btn btn-sm btn-ghost" type="button" data-i18n="btnOpenFolder" data-i18n-title="tipOpenUpdateDir">打开目录</button>
+                </div>
+                <div class="resolved-line" id="resolvedUpdateDirHint"></div>
+                <div class="path-presets" id="updateDirPresets"></div>
+              </div>
+              <div id="settingsUpdateDownloadArea" class="update-download-area hidden">
+                <div class="update-download-actions">
+                  <button id="btnSettingsDownloadUpdate" class="btn btn-sm btn-create" type="button" data-i18n="btnDownloadLatestVersion">下载最新版本</button>
+                  <button id="btnSettingsOpenDownloaded" class="btn btn-sm hidden" type="button" data-i18n="btnOpenDownloadedFile">打开所在文件夹</button>
+                  <span id="settingsUpdateLatestMeta" class="count-label"></span>
+                </div>
+                <div id="settingsUpdateProgressWrap" class="update-progress-wrap hidden">
+                  <div class="update-progress-track"><div id="settingsUpdateProgressBar" class="update-progress-bar"></div></div>
+                  <div id="settingsUpdateProgressText" class="update-progress-text"></div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -605,6 +649,17 @@
       </div>
     </div>
   </div>
+
+  <!-- Blocking Overlay while Native Windows Folder Picker is Open -->
+  <div id="folderPickerOverlay" class="modal-backdrop folder-picker-overlay hidden" role="dialog" aria-modal="true">
+    <div class="folder-picker-card">
+      <div class="folder-picker-spinner" aria-hidden="true"></div>
+      <div class="folder-picker-title" data-i18n="folderPickerBlockingTitle">正在选择下载文件夹...</div>
+      <div class="folder-picker-desc" data-i18n="folderPickerBlockingDesc">请先在置顶的系统文件夹选择窗口中完成选择或点击取消，操作完成后将自动恢复网页交互。</div>
+    </div>
+  </div>
+
+  <div id="ruleNoteTooltip" class="rule-note-tooltip hidden" role="tooltip"></div>
 
   <audio id="soundPlayer" preload="none"></audio>
 

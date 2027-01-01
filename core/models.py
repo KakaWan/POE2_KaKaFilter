@@ -6,6 +6,17 @@ from typing import Any
 
 BRAND_NAME_ZH = "卡卡过滤"
 BRAND_NAME_EN = "KaKa Filter"
+APP_VERSION = "0.3.3"
+GITHUB_REPO_OWNER = "KakaWan"
+GITHUB_REPO_NAME = "POE2_KaKaFilter"
+GITHUB_REPO_URL = f"https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}"
+GITHUB_RELEASES_URL = f"{GITHUB_REPO_URL}/releases"
+GITHUB_LATEST_API_URL = f"https://api.github.com/repos/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}/releases/latest"
+DEFAULT_APP_UPDATE = {
+    "auto_check_on_startup": True,
+    "download_dir": "auto",
+    "ignored_version": "",
+}
 SOUND_DIR_NAME = "卡卡音效"
 SUPPORTED_AUDIO_EXTENSIONS: tuple[str, ...] = (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".wma")
 PRICE_API_URL = "https://poecurrency.top/api/summary?version=2"
@@ -431,19 +442,22 @@ DEFAULT_MARKET_STAGE_OVERRIDES: dict[str, dict[str, Any]] = {
     "Orb of Chance": _stage_ov(True, True, True, True, True, "tier_c1"),  # 机会石
     "Vaal Orb": _stage_ov(True, True, True, True, True, "tier_c1"),  # 瓦尔宝珠
     "Greater Exalted Orb": _stage_ov(True, True, True, True, True, "tier_c1"),  # 高级崇高石
-    # [通货仓库] 1~4阶段显示，打宝隐藏 (剧/异/后/速) (11项)
+    # [通货仓库] 1~4阶段显示，打宝隐藏 (剧/异/后/速) (7项)
     "Chance Shard": _stage_ov(True, True, True, True, False),  # 机会石碎片
-    "Arcanist's Etcher": _stage_ov(True, True, True, True, False),  # 奥术师的铭刻
     "Greater Regal Orb": _stage_ov(True, True, True, True, False),  # 高级富豪石
-    "Greater Jeweller's Orb": _stage_ov(True, True, True, True, False),  # 高等工匠石
     "Orb of Alchemy": _stage_ov(True, True, True, True, False, "tier_c1"),  # 点金石
     "Exalted Orb": _stage_ov(True, True, True, True, False, "tier_c1"),  # 崇高石
-    "Artificer's Orb": _stage_ov(True, True, True, True, False),  # 巧匠石
-    "Blacksmith's Whetstone": _stage_ov(True, True, True, True, False),  # 磨刀石
     "Regal Orb": _stage_ov(True, True, True, True, False),  # 富豪石
     "Greater Orb of Transmutation": _stage_ov(True, True, True, True, False),  # 高级蜕变石
     "Greater Orb of Augmentation": _stage_ov(True, True, True, True, False),  # 高级增幅石
-    # [通货仓库] 1~3阶段显示，速刷/打宝隐藏 (剧/异/后) (2项)
+    # [通货仓库] 1~3阶段显示，速刷/打宝隐藏 (剧/异/后) (9项)
+    "Arcanist's Etcher": _stage_ov(True, True, True, False, False),  # 奥术师的铭刻
+    "Armourer's Scrap": _stage_ov(True, True, True, False, False),  # 护甲片
+    "Artificer's Orb": _stage_ov(True, True, True, False, False),  # 巧匠石
+    "Blacksmith's Whetstone": _stage_ov(True, True, True, False, False),  # 磨刀石
+    "Gemcutter's Prism": _stage_ov(True, True, True, False, False),  # 宝石匠的棱镜
+    "Glassblower's Bauble": _stage_ov(True, True, True, False, False),  # 玻璃弹珠
+    "Greater Jeweller's Orb": _stage_ov(True, True, True, False, False),  # 高等工匠石
     "Orb of Augmentation": _stage_ov(True, True, True, False, False),  # 增幅石
     "Orb of Transmutation": _stage_ov(True, True, True, False, False),  # 蜕变石
     # [通货仓库] 1~2阶段显示，后期起隐藏 (剧/异) (1项)
@@ -469,6 +483,27 @@ DEFAULT_MARKET_STAGE_OVERRIDES: dict[str, dict[str, Any]] = {
     "Lesser Ward Rune": _stage_ov(True, False, False, False, False),  # 次级结界符文
     "Lesser Charging Rune": _stage_ov(True, False, False, False, False),  # 次级充能符文
     "Lesser Vision Rune": _stage_ov(True, False, False, False, False),  # 次级幻象符文
+    # [符文] 常规/高级/结界/完美/远古符文默认阶段过滤
+    "Adept Rune": _stage_ov(True, True, True, True, False),  # 行家符文 (11110)
+    "Ancient Rune of Animosity": _stage_ov(True, True, True, False, False),  # 憎恨之远古符文
+    "Ancient Rune of Detonation": _stage_ov(True, True, True, False, False),  # 引爆之远古符文
+    "Ancient Rune of Prowess": _stage_ov(True, True, True, False, False),  # 英勇之远古符文
+    "Body Rune": _stage_ov(True, True, True, False, False),  # 身躯符文
+    "Greater Adept Rune": _stage_ov(True, True, True, False, False),  # 高级行家符文
+    "Greater Body Rune": _stage_ov(True, True, True, False, False),  # 高级身躯符文
+    "Greater Charging Rune": _stage_ov(True, True, True, False, False),  # 高级充能符文
+    "Greater Resolve Rune": _stage_ov(True, True, True, False, False),  # 高级坚毅符文
+    "Greater Vision Rune": _stage_ov(True, True, True, False, False),  # 高级幻象符文
+    "Iron Rune": _stage_ov(True, True, True, False, False),  # 钢铁符文
+    "Lady Hestra's Rune of Winter": _stage_ov(True, True, True, False, False),  # 赫丝特拉女士的寒冬符文
+    "Perfect Rebirth Rune": _stage_ov(True, True, True, False, False),  # 完美重生符文
+    "Perfect Vision Rune": _stage_ov(True, True, True, False, False),  # 完美幻象符文
+    "Robust Rune": _stage_ov(True, True, True, False, False),  # 健壮符文
+    "Stone Rune": _stage_ov(True, True, True, False, False),  # 磐石符文
+    "Vision Rune": _stage_ov(True, True, True, False, False),  # 幻象符文
+    "Warding Rune of Courage": _stage_ov(True, True, True, False, False),  # 勇气之结界符文
+    "Warding Rune of Protection": _stage_ov(True, True, True, False, False),  # 保护之结界符文
+    "Warding Rune of Symbiosis": _stage_ov(True, True, True, False, False),  # 共生之结界符文
     # [次级精华] 全部 19 种次级精华：仅剧情/异界开启，后期/速刷/打宝全部隐藏 (11000，与低等工匠石/低级秘术溶剂一致，避免国际服噪点价误显示)
     "Lesser Essence of the Body": _stage_ov(True, True, False, False, False),  # 次级身躯精华
     "Lesser Essence of the Mind": _stage_ov(True, True, False, False, False),  # 次级心灵精华
@@ -489,12 +524,19 @@ DEFAULT_MARKET_STAGE_OVERRIDES: dict[str, dict[str, Any]] = {
     "Lesser Essence of the Infinite": _stage_ov(True, True, False, False, False),  # 次级永恒精华
     "Lesser Essence of Seeking": _stage_ov(True, True, False, False, False),  # 次级寻觅精华
     "Lesser Essence of Opulence": _stage_ov(True, True, False, False, False),  # 次级丰裕精华
-    # [无报价静态目录项] 严格对齐剑心 5 阶段，避免无实时报价(N/A)导致速刷/打宝默认全开
-    "Vision Rune": _stage_ov(True, True, True, False, False),  # 幻象符文
-    "Greater Vision Rune": _stage_ov(True, True, True, False, False),  # 高级幻象符文
-    "Omen of Homogenising Coronation": _stage_ov(True, True, True, True, False),  # 同质化加冕预兆
-    "Omen of Homogenising Exaltation": _stage_ov(True, True, True, True, False),  # 同质化崇高预兆
-    "Omen of Corruption": _stage_ov(True, True, True, True, False),  # 腐化预兆
+    # [惊悸迷雾] 稀释液化默认阶段过滤
+    "Diluted Liquid Ire": _stage_ov(True, True, False, False, False),  # 稀释的液化愤怒 (11000)
+    "Ancient Diluted Liquid Greed": _stage_ov(True, True, True, False, False),  # 远古稀释的液化贪婪 (11100)
+    "Ancient Diluted Liquid Ire": _stage_ov(True, True, True, False, False),  # 远古稀释的液化愤怒 (11100)
+    # [驱灵仪式] 预兆默认阶段过滤
+    "Omen of Answered Prayers": _stage_ov(True, True, True, True, False),  # 有求必应预兆 (11110)
+    "Omen of Dextral Exaltation": _stage_ov(True, True, True, True, False),  # 右旋崇高预兆 (11110)
+    "Omen of Homogenising Coronation": _stage_ov(True, True, True, True, False),  # 同质化加冕预兆 (11110)
+    "Omen of Homogenising Exaltation": _stage_ov(True, True, True, True, False),  # 同质化崇高预兆 (11110)
+    "Omen of Corruption": _stage_ov(True, True, True, True, False),  # 腐化预兆 (11110)
+    "Omen of Bartering": _stage_ov(True, True, True, False, False),  # 互换预兆 (11100)
+    "Omen of Greater Exaltation": _stage_ov(True, True, True, False, False),  # 强效崇高预兆 (11100)
+    "Omen of Refreshment": _stage_ov(True, True, True, False, False),  # 恢复预兆 (11100)
     # [技能宝石] 对齐剑心 5 阶段：20级技能与全部精魂默认全显；19级技能与1~5级辅助打宝隐藏；1~18级技能速刷/打宝隐藏
     "Uncut Skill Gem (Level 19)": _stage_ov(True, True, True, True, False),  # 未切割技能宝石 (19级)
     **{
@@ -510,8 +552,7 @@ DEFAULT_MARKET_STAGE_OVERRIDES: dict[str, dict[str, Any]] = {
         f"Thaumaturgic Flux (Level {lvl})": _stage_ov(True, True, False, False, False)
         for lvl in range(5, 20)
     },
-    # [神庙通货] 瓦尔虹吸者 (11100) & [合金通货] 维金 (11100，速刷/打宝由维金堆叠规则优先接管)
-    "Vaal Siphoner": _stage_ov(True, True, True, False, False),  # 瓦尔虹吸者
+    # [合金通货] 维金 (11100，速刷/打宝由维金堆叠规则优先接管)
     "Verisium": _stage_ov(True, True, True, False, False),  # 维金
 }
 

@@ -28,6 +28,8 @@ import time
 import urllib.request
 from typing import Any
 
+from .cn_catalog_patch import apply_cn_catalog_translations
+
 # Official POE2 droppable filter Classes:
 # (RePoE2 item_class_id, Filter Class EN, CN label, group, optional filter_en override)
 CLASS_SPECS: list[tuple[str, str, str, str, str | None]] = [
@@ -1032,7 +1034,7 @@ def sync_base_items_catalog(
     cn_named_count = sum(1 for x in items_list if _CJK_RE.search(str(x.get("zh") or "")))
 
     catalog = {
-        "version": 7,
+        "version": 8,
         "license_notice": "Built from MIT-licensed RePoE2 metadata and official Path of Exile 2 CN/EN read-only Trade2 APIs (CN Simplified Chinese only; zero CC BY-NC-SA content).",
         "updated_at": updated_at,
         "sources": sources_used,
@@ -1040,6 +1042,10 @@ def sync_base_items_catalog(
         "items": items_list,
         "uniques": uniques_list,
     }
+    apply_cn_catalog_translations(catalog)
+    items_list = catalog["items"]
+    uniques_list = catalog["uniques"]
+    cn_named_count = sum(1 for x in items_list if _CJK_RE.search(str(x.get("zh") or "")))
     summary = {
         "total": len(items_list),
         "uniques_count": len(uniques_list),

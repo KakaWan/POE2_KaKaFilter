@@ -52,14 +52,57 @@ def _local_opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+def _clean_subprocess_env() -> dict[str, str]:
+    """Build a child-process environment stripped of PyInstaller _MEIPASS paths and markers."""
+    env = os.environ.copy()
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        mei_norm = os.path.normcase(os.path.normpath(str(meipass)))
+        for path_key in ("PATH", "Path"):
+            if path_key in env:
+                parts = [
+                    p
+                    for p in env[path_key].split(os.pathsep)
+                    if p and os.path.normcase(os.path.normpath(p)) != mei_norm
+                ]
+                env[path_key] = os.pathsep.join(parts)
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        for pyi_key in (
+            "_MEIPASS2",
+            "_PYI_APPLICATION_HOME_DIR",
+            "_PYI_ARCHIVE_FILE",
+            "_PYI_PARENT_PROCESS_LEVEL",
+        ):
+            env.pop(pyi_key, None)
+    return env
+
+
 def _open_url_in_browser(url: str) -> None:
-    """Reliably open the web UI URL in the default browser on Windows and other platforms."""
-    try:
-        if sys.platform.startswith("win") and hasattr(os, "startfile"):
-            os.startfile(url)  # type: ignore[attr-defined]
+    """Reliably open the web UI URL in the default browser without inheriting PyInstaller _MEI handles."""
+    if sys.platform.startswith("win"):
+        try:
+            subprocess.Popen(
+                ["cmd", "/c", "start", "", url],
+                cwd=str(PROJECT_ROOT),
+                env=_clean_subprocess_env(),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                creationflags=(
+                    getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+                    | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+                ),
+            )
             return
-    except OSError:
-        pass
+        except OSError:
+            pass
+        try:
+            if hasattr(os, "startfile"):
+                os.startfile(url)  # type: ignore[attr-defined]
+                return
+        except OSError:
+            pass
     try:
         webbrowser.open(url, new=2)
     except Exception:
@@ -241,13 +284,7 @@ def run_launch(host: str, port: int, open_browser: bool, idle_timeout: float) ->
             "--no-browser",
         ]
 
-    child_env = os.environ.copy()
-    if is_frozen():
-        # Ensure PyInstaller --onefile child creates its own _MEI temp dir
-        # so parent exit never deletes files still used by the background server.
-        child_env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-        child_env.pop("_MEIPASS2", None)
-        child_env.pop("_PYI_APPLICATION_HOME_DIR", None)
+    child_env = _clean_subprocess_env()
 
     popen_kwargs: dict = {
         "cwd": str(PROJECT_ROOT),
@@ -472,16 +509,36 @@ def main() -> int:
     p_gen.add_argument("--output-dir", default=None, help="手动指定过滤文件输出目录并保存配置")
 
     args = parser.parse_args()
-    cmd = args.command or ("launch" if is_frozen() else "serve")
+    # Frozen 卡卡过滤.exe is already --noconsole: run `serve` directly in-process
+    # instead of spawning a second --onefile EXE (avoids double unpack & _MEI temp cleanup races).
+    cmd = args.command or "serve"
     host = getattr(args, "host", "127.0.0.1")
     port = getattr(args, "port", 8765)
     if cmd == "serve":
-        return run_serve(
-            host,
-            port,
-            not getattr(args, "no_browser", False),
-            float(getattr(args, "idle_timeout", DEFAULT_IDLE_TIMEOUT_SECONDS)),
-        )
+        log_fp = None
+        if is_frozen() and not _HAS_CONSOLE:
+            try:
+                LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+                log_fp = open(LOG_FILE, "w", encoding="utf-8", errors="replace", buffering=1)
+                sys.stdout = log_fp
+                sys.stderr = log_fp
+            except OSError:
+                log_fp = None
+        try:
+            return run_serve(
+                host,
+                port,
+                not getattr(args, "no_browser", False),
+                float(getattr(args, "idle_timeout", DEFAULT_IDLE_TIMEOUT_SECONDS)),
+            )
+        finally:
+            if log_fp is not None:
+                try:
+                    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+                    sys.stderr = sys.stdout
+                    log_fp.close()
+                except Exception:
+                    pass
     if cmd == "launch":
         return run_launch(
             host,

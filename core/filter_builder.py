@@ -976,11 +976,23 @@ def build_stage_filter_text(
     min_cutoff_e = raw_min_cutoff_e if hide_below_min else 0.0
     is_strict_price = bool(stage.get("strict_price_currency") or stage_id == "price_only")
 
+    def _resolve_stage_cond_rows(rule: dict[str, Any], sid: str) -> list[dict[str, Any]] | None:
+        scr = rule.get("stage_condition_rows")
+        if isinstance(scr, dict):
+            s_rows = scr.get(sid)
+            if isinstance(s_rows, list) and s_rows:
+                return s_rows
+        base_rows = rule.get("condition_rows")
+        if isinstance(base_rows, list) and base_rows:
+            return base_rows
+        return None
+
     def _is_empty_custom_rule(rule: dict[str, Any], conds: list[str]) -> bool:
         if not str(rule.get("id") or "").startswith("rule_custom_"):
             return False
-        if rule.get("condition_rows"):
-            return len(compile_condition_rows_to_branches(rule.get("condition_rows"))) == 0
+        eff_rows = _resolve_stage_cond_rows(rule, stage_id)
+        if eff_rows:
+            return len(compile_condition_rows_to_branches(eff_rows)) == 0
         has_cls = any(str(c).strip() for c in (rule.get("classes") or []))
         has_bt = any(str(b).strip() for b in (rule.get("base_types") or []))
         has_cond = any(str(c).strip() for c in (conds or []))
@@ -1125,7 +1137,7 @@ def build_stage_filter_text(
             priority_base_ids.add(r["id"])
             return
         excluded_bts = (handled_engnames | locked_by_rule) if skip_locked else handled_engnames
-        cond_rows = r.get("condition_rows")
+        cond_rows = _resolve_stage_cond_rows(r, stage_id)
         if isinstance(cond_rows, list) and cond_rows:
             branches = compile_condition_rows_to_branches(cond_rows)
             if not branches:
@@ -1231,8 +1243,9 @@ def build_stage_filter_text(
         pm = r.get("price_mode", "stage_default")
         stage_conds = (r.get("stage_conditions") or {}).get(stage_id, r.get("extra_conditions") or [])
         has_row_special = False
-        if isinstance(r.get("condition_rows"), list) and r.get("condition_rows"):
-            brs = compile_condition_rows_to_branches(r.get("condition_rows"))
+        eff_rows_2b = _resolve_stage_cond_rows(r, stage_id)
+        if isinstance(eff_rows_2b, list) and eff_rows_2b:
+            brs = compile_condition_rows_to_branches(eff_rows_2b)
             has_row_special = len(brs) > 1 or any(
                 _has_meaningful_special_conditions(b.get("extra_conditions") or []) for b in brs
             )
@@ -1263,7 +1276,13 @@ def build_stage_filter_text(
         if r_act != "Show":
             continue
         r_sc = (r.get("stage_conditions") or {}).get(stage_id, r.get("extra_conditions") or [])
-        if _has_meaningful_special_conditions(r_sc):
+        r_eff_rows = _resolve_stage_cond_rows(r, stage_id)
+        if isinstance(r_eff_rows, list) and r_eff_rows:
+            for br in compile_condition_rows_to_branches(r_eff_rows):
+                if _has_meaningful_special_conditions(br.get("extra_conditions") or []):
+                    for bt in br.get("base_types") or []:
+                        conditional_stage_show_bts.add(bt)
+        elif _has_meaningful_special_conditions(r_sc):
             for bt in r.get("base_types") or []:
                 conditional_stage_show_bts.add(bt)
 
@@ -1653,9 +1672,11 @@ def build_stage_filter_text(
         "稀有装备": 7,
         "魔法装备(等级40)": 8,
         "魔法装备": 9,
+        "魔法装备(40级以上)": 9,
         "魔法装备(40级后兜底)": 9,
         "普通装备(等级20)": 10,
         "普通装备": 11,
+        "普通装备(20级以上)": 11,
         "普通装备(20级后兜底)": 11,
     }
     ordered_rules: list[dict[str, Any]] = []
@@ -1710,7 +1731,7 @@ def build_stage_filter_text(
             out.append("")
             current_sec = sec
 
-        cond_rows = r.get("condition_rows")
+        cond_rows = _resolve_stage_cond_rows(r, stage_id)
         if isinstance(cond_rows, list) and cond_rows:
             branches = compile_condition_rows_to_branches(cond_rows)
             for b_idx, br in enumerate(branches):

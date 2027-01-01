@@ -34,7 +34,7 @@
   - Distinct tier visuals (`>=100D`, `>=30D`, `>=10D`, `>=1D`, `>=1C`, `<1C` cool slate-ice) with color wheels, `0–100` font sizes, beams, and radar minimap previews.
   - 12+ collective material families automatically announce 5 live-price voice levels (`Jackpot / Ultra / High / Mid / Low`) in sync with visual tiers, with cross-format support for `.mp3 / .wav / .ogg / .flac / .m4a`.
 - **Unified Mixed AND / OR Condition Builder & Zero-Dependency Runtime**:
-  - Searchable full POE2 base-item & unique catalog across 19 condition types; per-rule `⋯ → Move / Reset / Delete`; updates preserve custom voices by default; pure Python standard library backend that auto-exits ~6s after closing all browser tabs.
+  - Searchable full POE2 base-item & unique catalog across 19 condition types; per-rule `⋯ → Move / Reset / Delete`; updates preserve custom voices by default; built-in GitHub Release version checker and custom-folder archive downloader; pure Python standard library backend that auto-exits ~6s after closing all browser tabs.
 
 ---
 
@@ -71,8 +71,8 @@ Backend uses **Python 3.10+ standard library only** (zero third-party runtime pa
 
 1. **Clone Repository**:
    ```bash
-   git clone <repo-url>
-   cd kaka_filter
+   git clone https://github.com/KakaWan/POE2_KaKaFilter.git
+   cd POE2_KaKaFilter
    ```
 2. **Run via Batch Scripts or CLI**:
    | Script / Command | Purpose |

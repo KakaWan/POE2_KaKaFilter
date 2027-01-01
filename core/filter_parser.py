@@ -375,9 +375,11 @@ def parse_multistage_reference_filters(
                 "稀有装备",
                 "魔法装备(等级40)",
                 "魔法装备",
+                "魔法装备(40级以上)",
                 "魔法装备(40级后兜底)",
                 "普通装备(等级20)",
                 "普通装备",
+                "普通装备(20级以上)",
                 "普通装备(20级后兜底)",
             ]
             rank = {t: i for i, t in enumerate(priority_titles)}

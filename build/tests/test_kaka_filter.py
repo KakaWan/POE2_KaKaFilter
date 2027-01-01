@@ -659,7 +659,7 @@ Show # 增幅石
         self.assertEqual(by_title["卓越品质装备"]["play_effect"], "Pink")
 
         # 1C Bright-Blue must NOT clash with Magic gear or Identified gear
-        self.assertNotEqual(tiers_by_id["tier_c1"]["background_color"], by_title["魔法装备(40级后兜底)"]["background_color"])
+        self.assertNotEqual(tiers_by_id["tier_c1"]["background_color"], by_title["魔法装备(40级以上)"]["background_color"])
         self.assertNotEqual(tiers_by_id["tier_c1"]["background_color"], by_title["已鉴定武器(稀有)"]["background_color"])
 
         # Dynamic market currencies (Divine Orb, Chaos Orb, Orb of Chance, Exalted Orb) must appear ONCE (no duplicate Layer 4 override!)
@@ -1952,7 +1952,7 @@ Show # 增幅石
                     r["price_mode"] = "auto"
             tmp_storage.save_config(v4_cfg)
             migrated = tmp_storage.load_config()
-            self.assertEqual(migrated["version"], 26)
+            self.assertEqual(migrated["version"], 27)
             tl = next(t for t in migrated["price_tiers"] if t["id"] == "tier_low")
             self.assertEqual(tl["sound_mode"], "keep")
             self.assertEqual(tl["voice_level"], "low")
@@ -1963,7 +1963,7 @@ Show # 增幅石
                 self.assertIn(tr.get("voice_level"), ("jackpot", "ultra", "high", "mid", "low"))
             # v20 keeps "装备与基础规则" 100% clean, keeps functional utility currencies in stage_select
             # item_overrides, and retires legacy high_value_auto_show in favor of unified live cutoffs!
-            for bt in ("Orb of Alchemy", "Vaal Orb", "Orb of Chance", "Exalted Orb", "Vaal Siphoner"):
+            for bt in ("Orb of Alchemy", "Vaal Orb", "Orb of Chance", "Exalted Orb", "Verisium"):
                 ov = migrated["item_overrides"].get(bt)
                 self.assertIsNotNone(ov, f"{bt} should exist in stage_select item_overrides")
                 self.assertEqual(ov.get("mode"), "stage_select")
@@ -2268,7 +2268,7 @@ Show # 增幅石
         from core.models import DEFAULT_MARKET_STAGE_OVERRIDES, infer_poe2_item_class
 
         self.assertGreaterEqual(len(DEFAULT_MARKET_STAGE_OVERRIDES), 55)
-        self.assertLess(len(DEFAULT_MARKET_STAGE_OVERRIDES), 120)
+        self.assertLess(len(DEFAULT_MARKET_STAGE_OVERRIDES), 150)
         self.assertEqual(infer_poe2_item_class("Olroth's Crest of the Sun", "先驱徽记"), "Stackable Currency")
         self.assertEqual(infer_poe2_item_class("Abyss Tablet", "碑牌"), "Tablet")
 
@@ -2296,16 +2296,29 @@ Show # 增幅石
             "Architect's Orb",
             "Orb of Extraction",
             "Vaal Cultivation Orb",
+            "Vaal Siphoner",
             "Bear Idol",
             "Panther Idol",
             "Essence of the Body",
-            "Body Rune",
             "Tzamoto's Soul Core of Ferocity",
             "Carapace Catalyst",
-            "Glassblower's Bauble",
             "Breach Splinter",
         ):
             self.assertNotIn(live_auto_item, DEFAULT_MARKET_STAGE_OVERRIDES)
+
+        # User-curated v27 default stage overrides
+        self.assertEqual(pat("Arcanist's Etcher"), "11100")
+        self.assertEqual(pat("Artificer's Orb"), "11100")
+        self.assertEqual(pat("Blacksmith's Whetstone"), "11100")
+        self.assertEqual(pat("Greater Jeweller's Orb"), "11100")
+        self.assertEqual(pat("Armourer's Scrap"), "11100")
+        self.assertEqual(pat("Gemcutter's Prism"), "11100")
+        self.assertEqual(pat("Glassblower's Bauble"), "11100")
+        self.assertEqual(pat("Adept Rune"), "11110")
+        self.assertEqual(pat("Body Rune"), "11100")
+        self.assertEqual(pat("Diluted Liquid Ire"), "11000")
+        self.assertEqual(pat("Omen of Answered Prayers"), "11110")
+        self.assertEqual(pat("Omen of Dextral Exaltation"), "11110")
 
         # Live stage cutoff in MF (>=5E): spiked Bear Idol (2D) auto-Shows, cheap Wolf Idol (1E) auto-Hides,
         # and unpriced brand-new patch item defaults to Show!
@@ -2351,7 +2364,7 @@ Show # 增幅石
                     "mode": "stage_select",
                     "stages": {"campaign": True, "endgame": True, "late": False, "speed": False, "mf": False},
                 },
-                "Glassblower's Bauble": {
+                "Carapace Catalyst": {
                     "mode": "stage_select",
                     "stages": {"campaign": True, "endgame": True, "late": True, "speed": True, "mf": True},
                 },
@@ -2359,14 +2372,14 @@ Show # 增幅石
             }
             st.save_config(v14_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 26)
+            self.assertEqual(mig["version"], 27)
             self.assertNotIn("high_value_auto_show", mig)
             # User custom Regal Shard (11000) & Bear Idol (fixed_hide) preserved untouched!
             self.assertTrue(mig["item_overrides"]["Regal Shard"]["stages"]["endgame"])
             self.assertFalse(mig["item_overrides"]["Regal Shard"]["stages"]["late"])
             self.assertEqual(mig["item_overrides"]["Bear Idol"]["mode"], "fixed_hide")
             # Purely redundant no-floor all-True entry cleaned up cleanly
-            self.assertNotIn("Glassblower's Bauble", mig["item_overrides"])
+            self.assertNotIn("Carapace Catalyst", mig["item_overrides"])
 
         # Frontend wiring checks: collapsible group controls on all 3 tables + left live cutoff sidebar
         idx_html = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
@@ -2500,7 +2513,7 @@ Show # 增幅石
             }
             st.save_config(v15_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 26)
+            self.assertEqual(mig["version"], 27)
             self.assertFalse(mig["item_overrides"]["Scroll of Wisdom"]["stages"]["endgame"])
             self.assertTrue(mig["item_overrides"]["Scroll of Wisdom"]["stages"]["campaign"])
             self.assertFalse(mig["item_overrides"]["Uncut Skill Gem (Level 18)"]["stages"]["speed"])
@@ -2743,7 +2756,7 @@ Show # 增幅石
             }
             st.save_config(v17_cfg)
             loaded = st.load_config()
-            self.assertEqual(loaded["version"], 26)
+            self.assertEqual(loaded["version"], 27)
             # Untouched legacy default Fenumus' Rune of Agony released cleanly to live auto
             self.assertNotIn("Fenumus' Rune of Agony", loaded["item_overrides"])
             # User-customized Charging Rune stays untouched!
@@ -2823,7 +2836,7 @@ Show # 增幅石
             }
             st.save_config(v18_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 26)
+            self.assertEqual(mig["version"], 27)
             self.assertNotIn("category_stage_cutoffs", mig)
             self.assertNotIn("high_value_auto_show", mig)
             # Untouched legacy Vorana released cleanly to live auto
@@ -2887,7 +2900,7 @@ Show # 增幅石
         """
         storage = KaKaStorage(PROJECT_ROOT)
         cfg = storage.build_default_config()
-        self.assertEqual(cfg["version"], 26)
+        self.assertEqual(cfg["version"], 27)
         self.assertNotIn("high_value_auto_show", cfg)
         self.assertNotIn("category_stage_cutoffs", cfg)
 
@@ -2992,7 +3005,7 @@ Show # 增幅石
             }
             st.save_config(v19_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 26)
+            self.assertEqual(mig["version"], 27)
             self.assertNotIn("high_value_auto_show", mig)
             self.assertNotIn("category_stage_cutoffs", mig)
             mig_st = {s["id"]: s for s in mig["stages"]}
@@ -3121,7 +3134,7 @@ Show # 增幅石
                     r["stage_actions"].pop("price_only", None)
             st.save_config(v20_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 26)
+            self.assertEqual(mig["version"], 27)
             self.assertEqual(len(mig["stages"]), 6)
             self.assertEqual(mig["stages"][3]["min_price"], 3.5)
             self.assertEqual(mig["stages"][5]["id"], "price_only")
@@ -3295,7 +3308,7 @@ Show # 增幅石
             st.save_config(v24_cfg)
 
             mig = st.load_config()
-            self.assertEqual(mig["version"], 26)
+            self.assertEqual(mig["version"], 27)
             # Untouched 11100 -> 11000
             self.assertFalse(mig["item_overrides"]["Lesser Essence of Abrasion"]["stages"]["late"])
             self.assertTrue(mig["item_overrides"]["Lesser Essence of Abrasion"]["stages"]["endgame"])
@@ -3409,6 +3422,487 @@ Show # 增幅石
         raw_tris_img = "/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvUXVlc3RJdGVtcy9EYW1hZ2VkS2FsZ3V1cmFuVHJpc2tlbGxpb24iLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/1acf3960cf/DamagedKalguuranTriskellion.png"
         prim_t, _ = decode_trade2_static_icon(raw_tris_img)
         self.assertEqual(prim_t, "https://cdn.poe2db.tw/image/Art/2DItems/QuestItems/DamagedKalguuranTriskellion.webp")
+
+    def test_v27_github_release_updater_and_endpoints(self) -> None:
+        """v27 Verification:
+        1) APP_VERSION == '0.3.2' and GitHub repo points to KakaWan/POE2_KaKaFilter.
+        2) Semver version comparison, asset selection, and allowed GitHub download host security check.
+        3) Mocked GitHub Releases API check (200 newer / 200 same / 404 no release yet) and atomic
+           archive streaming download into a user-specified custom folder.
+        4) Web server exposes app_version in /api/state plus /api/app-update/{status,check,download}.
+        """
+        import io
+        from unittest import mock
+
+        from core.models import APP_VERSION, GITHUB_REPO_NAME, GITHUB_REPO_OWNER
+        from core.updater import (
+            _is_allowed_download_url,
+            check_latest_github_release,
+            download_release_archive,
+            is_newer_version,
+            parse_version_tuple,
+            pick_release_download_assets,
+        )
+
+        # 1. Version & repository constants
+        self.assertEqual(APP_VERSION, "0.3.3")
+        self.assertEqual(GITHUB_REPO_OWNER, "KakaWan")
+        self.assertEqual(GITHUB_REPO_NAME, "POE2_KaKaFilter")
+
+        # 2. Version comparison & security validation
+        self.assertEqual(parse_version_tuple("v0.3.2"), (0, 3, 2))
+        self.assertTrue(is_newer_version("v0.3.3", "0.3.2"))
+        self.assertTrue(is_newer_version("0.10.0", "0.3.2"))
+        self.assertTrue(is_newer_version("1.0.0", "0.3.2"))
+        self.assertFalse(is_newer_version("v0.3.2", "0.3.2"))
+        self.assertFalse(is_newer_version("0.3.1", "0.3.2"))
+        self.assertFalse(is_newer_version("0.2.9", "0.3.2"))
+
+        self.assertTrue(_is_allowed_download_url("https://github.com/KakaWan/POE2_KaKaFilter/releases/download/v0.4.0/KaKaFilter-v0.4.0.zip"))
+        self.assertTrue(_is_allowed_download_url("https://objects.githubusercontent.com/github-production-release-asset/foo.zip"))
+        self.assertFalse(_is_allowed_download_url("https://evil.example.com/payload.zip"))
+        self.assertFalse(_is_allowed_download_url("file:///C:/Windows/System32/cmd.exe"))
+
+        # Asset ranking prefers Windows zip archive
+        fake_release_payload = {
+            "tag_name": "v0.4.0",
+            "name": "KaKa Filter v0.4.0",
+            "html_url": "https://github.com/KakaWan/POE2_KaKaFilter/releases/tag/v0.4.0",
+            "published_at": "2026-12-30T12:00:00Z",
+            "body": "New features and bug fixes",
+            "assets": [
+                {
+                    "name": "checksums.txt",
+                    "size": 128,
+                    "browser_download_url": "https://github.com/KakaWan/POE2_KaKaFilter/releases/download/v0.4.0/checksums.txt",
+                    "content_type": "text/plain",
+                },
+                {
+                    "name": "POE2_KaKaFilter-v0.4.0-win64.zip",
+                    "size": 45_000_000,
+                    "browser_download_url": "https://github.com/KakaWan/POE2_KaKaFilter/releases/download/v0.4.0/POE2_KaKaFilter-v0.4.0-win64.zip",
+                    "content_type": "application/zip",
+                },
+            ],
+        }
+        rec, assets = pick_release_download_assets(fake_release_payload)
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["name"], "POE2_KaKaFilter-v0.4.0-win64.zip")
+        self.assertEqual(len(assets), 2)
+
+        # Fallback to zipball_url when no uploaded assets exist
+        rec_src, assets_src = pick_release_download_assets(
+            {"tag_name": "v0.4.0", "assets": [], "zipball_url": "https://api.github.com/repos/KakaWan/POE2_KaKaFilter/zipball/v0.4.0"}
+        )
+        self.assertEqual(rec_src["name"], "POE2_KaKaFilter-v0.4.0.zip")
+        self.assertEqual(len(assets_src), 1)
+
+        # 3. Mocked check_latest_github_release & streaming archive download to custom folder
+        class _FakeResp:
+            def __init__(self, data: bytes, headers: dict[str, str] | None = None) -> None:
+                self._buf = io.BytesIO(data)
+                self.headers = headers or {"Content-Length": str(len(data))}
+
+            def read(self, n: int = -1) -> bytes:
+                return self._buf.read(n)
+
+            def __enter__(self) -> "_FakeResp":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        with mock.patch(
+            "urllib.request.urlopen",
+            return_value=_FakeResp(json.dumps(fake_release_payload).encode("utf-8")),
+        ):
+            chk = check_latest_github_release(current_version="0.3.2")
+            self.assertTrue(chk["ok"])
+            self.assertTrue(chk["has_update"])
+            self.assertEqual(chk["latest_version"], "0.4.0")
+            self.assertEqual(chk["recommended_asset"]["name"], "POE2_KaKaFilter-v0.4.0-win64.zip")
+
+        with mock.patch(
+            "urllib.request.urlopen",
+            side_effect=urllib.error.HTTPError(
+                "https://api.github.com/repos/KakaWan/POE2_KaKaFilter/releases/latest",
+                404,
+                "Not Found",
+                hdrs=None,
+                fp=None,
+            ),
+        ):
+            chk404 = check_latest_github_release(current_version="0.3.2")
+            self.assertTrue(chk404["ok"])
+            self.assertTrue(chk404["no_release_yet"])
+            self.assertFalse(chk404["has_update"])
+
+        import hashlib
+        import zipfile
+
+        buf_zip = io.BytesIO()
+        with zipfile.ZipFile(buf_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("卡卡过滤_v0.4.0/使用教程.txt", "KaKa Filter v0.4.0 release payload\n" * 50)
+        fake_zip_bytes = buf_zip.getvalue()
+        fake_zip_sha256 = hashlib.sha256(fake_zip_bytes).hexdigest()
+        fake_release_payload["assets"][1]["digest"] = f"sha256:{fake_zip_sha256}"
+        fake_release_payload["assets"][1]["size"] = len(fake_zip_bytes)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            custom_dir = pathlib.Path(tmp) / "my_custom_updates"
+            progress_events: list[tuple[int, int]] = []
+            with mock.patch("urllib.request.urlopen", return_value=_FakeResp(fake_zip_bytes)):
+                saved, verify_info = download_release_archive(
+                    "https://github.com/KakaWan/POE2_KaKaFilter/releases/download/v0.4.0/POE2_KaKaFilter-v0.4.0-win64.zip",
+                    custom_dir,
+                    "POE2_KaKaFilter-v0.4.0-win64.zip",
+                    expected_sha256=fake_zip_sha256,
+                    progress_cb=lambda d, t: progress_events.append((d, t)),
+                )
+            self.assertEqual(saved, custom_dir / "POE2_KaKaFilter-v0.4.0-win64.zip")
+            self.assertTrue(saved.is_file())
+            self.assertEqual(saved.read_bytes(), fake_zip_bytes)
+            self.assertFalse((custom_dir / "POE2_KaKaFilter-v0.4.0-win64.zip.part").exists())
+            self.assertEqual(progress_events[-1], (len(fake_zip_bytes), len(fake_zip_bytes)))
+            self.assertTrue(verify_info["verified"])
+            self.assertEqual(verify_info["sha256"], fake_zip_sha256)
+            self.assertIn("SHA-256", verify_info["checks"])
+            self.assertIn("ZIP CRC", verify_info["checks"])
+
+            # Bad SHA-256 must fail and leave NO corrupt file on disk
+            bad_dir = pathlib.Path(tmp) / "bad_hash_dir"
+            with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **kw: _FakeResp(fake_zip_bytes)):
+                with self.assertRaises(ValueError):
+                    download_release_archive(
+                        "https://github.com/KakaWan/POE2_KaKaFilter/releases/download/v0.4.0/POE2_KaKaFilter-v0.4.0-win64.zip",
+                        bad_dir,
+                        "POE2_KaKaFilter-v0.4.0-win64.zip",
+                        expected_sha256="0" * 64,
+                        max_retries=1,
+                    )
+            self.assertFalse((bad_dir / "POE2_KaKaFilter-v0.4.0-win64.zip").exists())
+
+            # Truncated download (Content-Length mismatch) must fail and leave NO broken zip on disk
+            trunc_dir = pathlib.Path(tmp) / "trunc_dir"
+            with mock.patch(
+                "urllib.request.urlopen",
+                side_effect=lambda *a, **kw: _FakeResp(
+                    fake_zip_bytes[:100],
+                    headers={"Content-Length": str(len(fake_zip_bytes))},
+                ),
+            ):
+                with self.assertRaises(OSError):
+                    download_release_archive(
+                        "https://github.com/KakaWan/POE2_KaKaFilter/releases/download/v0.4.0/POE2_KaKaFilter-v0.4.0-win64.zip",
+                        trunc_dir,
+                        "POE2_KaKaFilter-v0.4.0-win64.zip",
+                        max_retries=1,
+                    )
+            self.assertFalse((trunc_dir / "POE2_KaKaFilter-v0.4.0-win64.zip").exists())
+
+            # Corrupted ZIP structure (even without expected_sha256) must be caught by ZipFile.testzip()
+            corrupt_dir = pathlib.Path(tmp) / "corrupt_zip_dir"
+            with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **kw: _FakeResp(b"NOT_A_VALID_ZIP_FILE")):
+                with self.assertRaises(ValueError):
+                    download_release_archive(
+                        "https://github.com/KakaWan/POE2_KaKaFilter/releases/download/v0.4.0/broken.zip",
+                        corrupt_dir,
+                        "broken.zip",
+                        max_retries=1,
+                    )
+            self.assertFalse((corrupt_dir / "broken.zip").exists())
+
+        # 4. End-to-end Web Server endpoints (/api/state, /api/app-update/status, /api/app-update/check, /api/app-update/download)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = pathlib.Path(tmp) / "proj"
+            tmp_root.mkdir()
+            srv = create_server(tmp_root, host="127.0.0.1", port=0, idle_timeout_seconds=0, bundle_root=PROJECT_ROOT, auto_shutdown_on_close=False)
+            port = srv.server_address[1]
+            t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+            t_srv.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with opener.open(f"{base}/api/state", timeout=5) as r:
+                    st = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(st["app_version"], "0.3.3")
+                self.assertIn("KakaWan/POE2_KaKaFilter", st["github_releases_url"])
+                self.assertTrue(st["config"]["app_update"]["auto_check_on_startup"])
+
+                with mock.patch(
+                    "core.updater.urllib.request.urlopen",
+                    return_value=_FakeResp(json.dumps(fake_release_payload).encode("utf-8")),
+                ):
+                    req = urllib.request.Request(f"{base}/api/app-update/check", data=b"{}", method="POST")
+                    with opener.open(req, timeout=5) as r:
+                        chk_res = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(chk_res["ok"])
+                    self.assertTrue(chk_res["release"]["has_update"])
+                    self.assertEqual(chk_res["release"]["latest_version"], "0.4.0")
+
+                dl_target_dir = pathlib.Path(tmp) / "web_dl_dir"
+                with mock.patch("core.updater.urllib.request.urlopen", return_value=_FakeResp(fake_zip_bytes)):
+                    req_dl = urllib.request.Request(
+                        f"{base}/api/app-update/download",
+                        data=json.dumps({"download_dir": str(dl_target_dir)}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with opener.open(req_dl, timeout=5) as r:
+                        dl_res = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(dl_res["ok"])
+
+                    # Poll until background download finishes
+                    final_dl = None
+                    for _ in range(40):
+                        with opener.open(f"{base}/api/app-update/status", timeout=5) as r:
+                            st_upd = json.loads(r.read().decode("utf-8"))
+                        final_dl = st_upd["state"]["download"]
+                        if final_dl["status"] in ("done", "error"):
+                            break
+                        time.sleep(0.05)
+                    self.assertIsNotNone(final_dl)
+                    self.assertEqual(final_dl["status"], "done", f"Unexpected download state: {final_dl}")
+                    saved_file = dl_target_dir / "POE2_KaKaFilter-v0.4.0-win64.zip"
+                    self.assertTrue(saved_file.is_file())
+                    self.assertEqual(saved_file.read_bytes(), fake_zip_bytes)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_v28_full_cn_translations_explicit_arealevel_and_rule_notes(self) -> None:
+        """v28 Verification:
+        1) 0 untranslated items, 0 untranslated uniques, 0 untranslated template BaseTypes, and 0 missing
+           POE2 Classes (including Talismans / Traps / Targes) in web/app.js.
+        2) All 113 built-in rules in default_template.json carry non-empty plain-language Chinese notes.
+        3) rule_0030 (AreaLevel >= 25), rule_0221 (AreaLevel >= 40), and rule_0224 (AreaLevel >= 20)
+           carry explicit editable AreaLevel conditions while maintaining 100% trash-gear hiding across stages.
+        4) 1-second hover tooltip (#ruleNoteTooltip) & unified stage quick controls wired cleanly.
+        """
+        import re
+
+        cjk = re.compile(r"[\u4e00-\u9fff]")
+        storage = KaKaStorage(PROJECT_ROOT)
+        bc = storage.load_base_items_catalog()
+        tpl_rules = storage.load_default_rules()
+        app_js = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        idx_html = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+
+        # 1. Zero untranslated items & uniques in poe2_base_items.json
+        self.assertGreater(len(bc["items"]), 3500)
+        self.assertTrue(all(cjk.search(str(it.get("zh") or "")) for it in bc["items"]))
+        self.assertTrue(all(cjk.search(str(u.get("u_zh") or "")) for u in bc["uniques"]))
+        self.assertTrue(all(cjk.search(str(u.get("zh") or "")) for u in bc["uniques"]))
+        self.assertFalse(any(str(u.get("u_en") or "").upper() == "INCOMPLETE" for u in bc["uniques"]))
+
+        # Every class used in default_template.json is translated in POE2_CLASS_CATALOG
+        m = re.search(r"const POE2_CLASS_CATALOG = \[([\s\S]*?)\];", app_js)
+        self.assertIsNotNone(m)
+        mapped_cls = set(re.findall(r'en:\s*"([^"]+)"', m.group(1)))
+        for cl in ("Talismans", "Traps", "Targes", "Tower Shields", "Crest Shields", "Flails", "Wombgifts"):
+            self.assertIn(cl, mapped_cls)
+        tpl_classes = {c for r in tpl_rules for c in (r.get("classes") or [])}
+        self.assertEqual(tpl_classes - mapped_cls, set())
+
+        # Every BaseType in default_template.json resolves to a Chinese name
+        zh_by_en = {it["en"]: it["zh"] for it in bc["items"] if cjk.search(str(it.get("zh") or ""))}
+        pc = storage.load_price_cache() or {}
+        for it in pc.get("items") or []:
+            if cjk.search(str(it.get("item_name") or "")):
+                zh_by_en.setdefault(it["engname"], it["item_name"])
+        missing_tpl_bts = sorted({bt for r in tpl_rules for bt in (r.get("base_types") or []) if bt not in zh_by_en})
+        self.assertEqual(missing_tpl_bts, [])
+
+        # 2. All 113 built-in rules have plain-language notes and clean titles
+        by_id = {r["id"]: r for r in tpl_rules}
+        self.assertEqual(len(tpl_rules), 113)
+        for r in tpl_rules:
+            note = str(r.get("note") or "").strip()
+            self.assertTrue(bool(note) and cjk.search(note), f"Rule {r['id']} ({r['title']}) missing Chinese note")
+        self.assertEqual(by_id["rule_0030"]["title"], "知识卷轴(25级以上)")
+        self.assertEqual(by_id["rule_0165"]["title"], "其余先驱石板")
+        self.assertEqual(by_id["rule_0221"]["title"], "魔法装备(40级以上)")
+        self.assertEqual(by_id["rule_0224"]["title"], "普通装备(20级以上)")
+
+        # 3. Explicit AreaLevel conditions on rule_0030 / rule_0221 / rule_0224
+        self.assertIn("AreaLevel >= 25", by_id["rule_0030"]["extra_conditions"])
+        self.assertIn("AreaLevel >= 40", by_id["rule_0221"]["extra_conditions"])
+        self.assertIn("AreaLevel >= 20", by_id["rule_0224"]["extra_conditions"])
+
+        # 4. 1s hover tooltip & unified rule editor UI hooks
+        self.assertIn('id="ruleNoteTooltip"', idx_html)
+        self.assertIn('data-rule-note-target="', app_js)
+        self.assertIn("}, 1000);", app_js)
+        self.assertIn('data-unified-note="1"', app_js)
+
+        # 5. Speed & MF regular white gear rules require ItemLevel >= 82 while keeping Chance/special bases intact
+        self.assertEqual(
+            by_id["rule_0188"]["stage_conditions"]["speed"],
+            ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"],
+        )
+        self.assertEqual(
+            by_id["rule_0188"]["stage_conditions"]["mf"],
+            ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"],
+        )
+        self.assertEqual(
+            by_id["rule_0206"]["stage_conditions"]["speed"],
+            ["Rarity Normal", "ItemLevel >= 82"],
+        )
+        self.assertEqual(
+            by_id["rule_0206"]["stage_conditions"]["mf"],
+            ["Rarity Normal", "ItemLevel >= 82"],
+        )
+        self.assertEqual(by_id["rule_0191"]["extra_conditions"], ["Rarity Normal", "Corrupted False"])
+        self.assertEqual(by_id["rule_0192"]["extra_conditions"], ["Rarity Normal", "ItemLevel = 75"])
+        cfg_def = storage.build_default_config()
+        for sid in ("speed", "mf"):
+            st_obj = next(s for s in cfg_def["stages"] if s["id"] == sid)
+            txt_stage, _ = build_stage_filter_text(st_obj, cfg_def, None)
+            blk_188 = next(b for b in txt_stage.split("\n\n") if "热门装备(普通)" in b)
+            blk_206 = next(b for b in txt_stage.split("\n\n") if "高价值项链、戒指(普通)" in b)
+            self.assertIn("ItemLevel >= 82", blk_188)
+            self.assertNotIn("ItemLevel >= 81", blk_188)
+            self.assertIn("ItemLevel >= 82", blk_206)
+            self.assertNotIn("ItemLevel >= 75", blk_206)
+
+    def test_v29_per_stage_rule_condition_rows(self) -> None:
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+
+        # 1. Built-in rule with default condition_rows + per-stage stage_condition_rows (including OR branch)
+        r_188 = next(r for r in cfg["rules"] if r["id"] == "rule_0188")
+        r_188["condition_rows"] = [
+            {"logic": "AND", "type": "BaseType", "values": ["Gemini Bow"], "exact": True},
+            {"logic": "AND", "type": "Rarity", "values": ["Normal"]},
+            {"logic": "AND", "type": "ItemLevel", "op": ">=", "value": 78},
+        ]
+        r_188["stage_condition_rows"] = {
+            "speed": [
+                {"logic": "AND", "type": "BaseType", "values": ["Gemini Bow"], "exact": True},
+                {"logic": "AND", "type": "Rarity", "values": ["Normal"]},
+                {"logic": "AND", "type": "ItemLevel", "op": ">=", "value": 82},
+            ],
+            "mf": [
+                {"logic": "AND", "type": "BaseType", "values": ["Gemini Bow"], "exact": True},
+                {"logic": "AND", "type": "Rarity", "values": ["Normal"]},
+                {"logic": "AND", "type": "ItemLevel", "op": ">=", "value": 83},
+                {"logic": "OR", "type": "BaseType", "values": ["Warmonger Bow"], "exact": True},
+                {"logic": "AND", "type": "Quality", "op": ">=", "value": 20},
+            ],
+        }
+
+        # 2. Custom rule (Layer 2A priority path) with per-stage overrides
+        custom_rule = {
+            "id": "rule_custom_stage_cond_test",
+            "order": 0,
+            "section": "自定义规则",
+            "title": "分阶段自定义测试底材",
+            "action": "Show",
+            "price_mode": "stage_default",
+            "is_market_linked": False,
+            "has_special_conditions": True,
+            "classes": [],
+            "base_types": ["Heavy Belt"],
+            "base_type_exact": True,
+            "extra_conditions": ["ItemLevel >= 65"],
+            "condition_rows": [
+                {"logic": "AND", "type": "BaseType", "values": ["Heavy Belt"], "exact": True},
+                {"logic": "AND", "type": "ItemLevel", "op": ">=", "value": 65},
+            ],
+            "stage_condition_rows": {
+                "speed": [
+                    {"logic": "AND", "type": "BaseType", "values": ["Heavy Belt"], "exact": True},
+                    {"logic": "AND", "type": "ItemLevel", "op": ">=", "value": 84},
+                ]
+            },
+            "stage_actions": {s["id"]: "Show" for s in cfg["stages"]},
+            "stage_conditions": {"speed": ["ItemLevel >= 84"]},
+            "font_size": 42,
+        }
+        cfg["rules"].insert(0, custom_rule)
+
+        stages_by_id = {s["id"]: s for s in cfg["stages"]}
+
+        # Endgame inherits default condition_rows (ItemLevel >= 78 for rule_0188, >= 65 for custom)
+        txt_end, _ = build_stage_filter_text(stages_by_id["endgame"], cfg, None)
+        end_188 = [b for b in txt_end.split("\n\n") if "热门装备(普通)" in b]
+        self.assertEqual(len(end_188), 1)
+        self.assertIn("ItemLevel >= 78", end_188[0])
+        end_cust = [b for b in txt_end.split("\n\n") if "分阶段自定义测试底材" in b]
+        self.assertEqual(len(end_cust), 1)
+        self.assertIn("ItemLevel >= 65", end_cust[0])
+
+        # Speed uses its stage_condition_rows override (ItemLevel >= 82 and >= 84)
+        txt_spd, _ = build_stage_filter_text(stages_by_id["speed"], cfg, None)
+        spd_188 = [b for b in txt_spd.split("\n\n") if "热门装备(普通)" in b]
+        self.assertEqual(len(spd_188), 1)
+        self.assertIn("ItemLevel >= 82", spd_188[0])
+        self.assertNotIn("ItemLevel >= 78", spd_188[0])
+        spd_cust = [b for b in txt_spd.split("\n\n") if "分阶段自定义测试底材" in b]
+        self.assertEqual(len(spd_cust), 1)
+        self.assertIn("ItemLevel >= 84", spd_cust[0])
+        self.assertNotIn("ItemLevel >= 65", spd_cust[0])
+
+        # MF expands its OR branch into 2 sibling blocks without affecting other stages
+        txt_mf, _ = build_stage_filter_text(stages_by_id["mf"], cfg, None)
+        mf_188 = [b for b in txt_mf.split("\n\n") if "热门装备(普通)" in b]
+        self.assertEqual(len(mf_188), 2)
+        self.assertIn("ItemLevel >= 83", mf_188[0])
+        self.assertIn("Warmonger Bow", mf_188[1])
+        self.assertIn("Quality >= 20", mf_188[1])
+
+        # 3. Stage clone & delete propagate stage_condition_rows cleanly
+        import shutil
+        from core.service import KaKaFilterService
+
+        with tempfile.TemporaryDirectory() as td:
+            svc_root = pathlib.Path(td)
+            shutil.copytree(PROJECT_ROOT / "data", svc_root / "data")
+            shutil.copytree(PROJECT_ROOT / "assets", svc_root / "assets")
+            svc = KaKaFilterService(svc_root)
+            svc.storage.save_config(cfg)
+            created = svc.create_stage("测试刷图", template_stage_id="mf", short_label="测")
+            new_sid = created["stage"]["id"]
+            cloned_188 = next(r for r in created["config"]["rules"] if r["id"] == "rule_0188")
+            self.assertIn(new_sid, cloned_188.get("stage_condition_rows", {}))
+            self.assertEqual(len(cloned_188["stage_condition_rows"][new_sid]), 5)
+
+            deleted = svc.delete_stage(new_sid)
+            cleaned_188 = next(r for r in deleted["config"]["rules"] if r["id"] == "rule_0188")
+            self.assertNotIn(new_sid, cleaned_188.get("stage_condition_rows", {}))
+
+        # 4. Frontend UI wiring & i18n keys exist
+        idx_html = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        app_js = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        i18n_js = (PROJECT_ROOT / "web" / "i18n.js").read_text(encoding="utf-8")
+        self.assertIn('id="ruleCondStageSelect"', idx_html)
+        for token in (
+            'id="condStageTabs"',
+            "data-cond-scope",
+            "ensureScopeMutable",
+            "switchCondScope",
+            "stage_condition_rows",
+            "ruleCondStageSelect",
+            "condBuilderDirtyStages",
+            "btnRevertStageCond",
+            "rule-cond-card",
+            "cond-scope-card",
+            "btnCopyStageCond",
+            "btnCopySelectAll",
+            "data-cb-toggle-chips",
+            "data-cb-quick-add",
+        ):
+            self.assertIn(token, app_js)
+        self.assertNotIn('data-cond-scope="__default__"', app_js)
+        for key in (
+            "tipRuleCondStageSelect",
+            "condStageEditHintFmt",
+            "condStageEditedHintFmt",
+            "btnRevertStageCond",
+            "btnCopyStageCond",
+            "btnCopySelectAllStages",
+        ):
+            self.assertIn(key, i18n_js)
 
 
 if __name__ == "__main__":

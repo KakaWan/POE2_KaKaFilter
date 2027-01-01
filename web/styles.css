@@ -96,6 +96,14 @@ html, body {
   flex-shrink: 0;
 }
 
+.brand-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: block;
+  flex-shrink: 0;
+}
+
 .brand-sigil {
   width: 26px;
   height: 26px;
@@ -2903,8 +2911,8 @@ tr.row-selected {
 
 /* ---- Unified AND / OR Condition Builder Modal ---- */
 .modal-cond-builder {
-  max-width: 780px;
-  width: min(780px, 95vw);
+  max-width: 880px;
+  width: min(880px, 95vw);
 }
 
 .cond-builder-head {
@@ -3129,4 +3137,791 @@ tr.row-selected {
   .cond-row-card {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---- Global Hidden Helper & App Version / Release Updater ---- */
+.hidden {
+  display: none !important;
+}
+
+.version-pill {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 7px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.brand-update-hint {
+  border: none;
+  background: transparent;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: #4ade80;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.14s ease, background 0.14s ease;
+}
+
+.brand-update-hint:hover {
+  color: #86efac;
+  background: rgba(74, 222, 128, 0.12);
+  text-decoration: underline;
+}
+
+.update-status-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.update-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.update-badge.is-new {
+  color: #4ade80;
+  background: rgba(62, 168, 123, 0.16);
+  border-color: rgba(74, 222, 128, 0.48);
+}
+
+.update-badge.is-latest {
+  color: #6ee7b7;
+  background: var(--ok-soft);
+  border-color: rgba(62, 168, 123, 0.45);
+}
+
+.update-badge.is-err {
+  color: #fca5a5;
+  background: var(--danger-soft);
+  border-color: rgba(217, 83, 95, 0.45);
+}
+
+.update-download-area {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.update-download-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.update-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.update-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: #0e1015;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.update-progress-bar {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2f9e6f, #4ade80);
+  transition: width 0.2s ease;
+}
+
+.update-progress-bar.is-done {
+  background: linear-gradient(90deg, #2f9e6f, #4ade80);
+}
+
+.update-progress-bar.is-error {
+  background: var(--danger);
+}
+
+.update-progress-text {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  word-break: break-all;
+}
+
+/* ---- Rule Name 1s Hover Note Tooltip & Unified Stage Switch Header ---- */
+.rule-note-tooltip {
+  position: fixed;
+  z-index: 9999;
+  max-width: 380px;
+  padding: 10px 13px;
+  border-radius: 8px;
+  background: rgba(20, 22, 28, 0.97);
+  border: 1px solid rgba(219, 182, 106, 0.58);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.55;
+  pointer-events: none;
+  animation: kakaTooltipIn 0.14s ease-out;
+}
+
+@keyframes kakaTooltipIn {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.rule-note-tooltip-title {
+  font-weight: 600;
+  color: var(--gold-strong);
+  margin-bottom: 4px;
+  font-size: 12.5px;
+}
+
+.rule-note-tooltip-body {
+  color: #e4e2dc;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.stage-checks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stage-checks-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cond-preview-action {
+  color: #6ee7b7;
+  font-weight: 600;
+}
+
+.cond-preview-action.is-hide {
+  color: #fca5a5;
+}
+
+/* ---- Blocking Overlay While Native Folder Picker Is Open ---- */
+.folder-picker-overlay {
+  z-index: 10000;
+  background: rgba(10, 12, 16, 0.72);
+  backdrop-filter: blur(2px);
+  cursor: wait;
+}
+
+.folder-picker-card {
+  width: min(420px, calc(100vw - 32px));
+  padding: 22px 24px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid rgba(219, 182, 106, 0.55);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.folder-picker-spinner {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(219, 182, 106, 0.25);
+  border-top-color: var(--gold-strong);
+  animation: kakaSpin 0.8s linear infinite;
+}
+
+@keyframes kakaSpin {
+  to { transform: rotate(360deg); }
+}
+
+.folder-picker-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--gold-strong);
+}
+
+.folder-picker-desc {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+/* ---- Redesigned Rules Table Condition Header & Single-Stage Card ---- */
+.th-cond-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.th-cond-head .th-stage-select,
+.th-cond-head .kk-select-trigger {
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 22px 0 8px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  color: var(--gold-strong) !important;
+  background: rgba(219, 182, 106, 0.12) !important;
+  border-color: rgba(219, 182, 106, 0.42) !important;
+  border-radius: 5px !important;
+  width: auto !important;
+  min-width: 78px !important;
+  max-width: 125px !important;
+}
+
+.rule-cond-card.is-stage-hidden {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+.rc-chip-hidden-stage {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.34);
+  color: #fca5a5;
+  font-size: 10.5px;
+}
+
+.rule-cond-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(15, 19, 27, 0.72);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+  min-width: 0;
+}
+
+.rule-cond-card:hover {
+  border-color: rgba(219, 182, 106, 0.45);
+  background: rgba(24, 30, 42, 0.9);
+}
+
+.rule-cond-card .rc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rc-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.rc-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 215px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.1);
+  color: var(--text-primary);
+}
+
+.rc-chip-target {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(96, 165, 250, 0.28);
+  color: #dbeafe;
+  font-weight: 500;
+}
+
+.rc-chip-metric {
+  background: rgba(34, 197, 94, 0.11);
+  border-color: rgba(74, 222, 128, 0.28);
+  color: #bbf7d0;
+  font-weight: 500;
+}
+
+.rc-chip-flag {
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.26);
+  color: var(--text-secondary);
+}
+
+.rc-chip-rar-Normal {
+  background: rgba(226, 232, 240, 0.12);
+  border-color: rgba(226, 232, 240, 0.34);
+  color: #e2e8f0;
+}
+
+.rc-chip-rar-Magic {
+  background: rgba(99, 102, 241, 0.16);
+  border-color: rgba(129, 140, 248, 0.42);
+  color: #a5b4fc;
+}
+
+.rc-chip-rar-Rare {
+  background: rgba(250, 204, 21, 0.14);
+  border-color: rgba(250, 204, 21, 0.38);
+  color: #fef08a;
+}
+
+.rc-chip-rar-Unique {
+  background: rgba(234, 88, 12, 0.18);
+  border-color: rgba(251, 146, 60, 0.45);
+  color: #fdba74;
+}
+
+.rc-chip-rar-multi {
+  background: rgba(168, 85, 247, 0.15);
+  border-color: rgba(192, 132, 252, 0.38);
+  color: #e9d5ff;
+}
+
+.rc-chip-or {
+  background: rgba(229, 184, 75, 0.15);
+  border-color: rgba(229, 184, 75, 0.42);
+  color: #fde68a;
+  font-weight: 600;
+}
+
+.rc-row-stages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding-top: 2px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.16);
+}
+
+.rc-stage-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(148, 163, 184, 0.08);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.rc-stage-chip strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.rc-stage-chip.is-override {
+  border-color: rgba(219, 182, 106, 0.44);
+  background: rgba(219, 182, 106, 0.12);
+  color: #fde68a;
+}
+
+.rc-stage-chip.is-override strong {
+  color: var(--gold-strong);
+}
+
+.rc-stage-chip:hover {
+  border-color: var(--gold-strong);
+  background: rgba(219, 182, 106, 0.22);
+  color: #fff;
+}
+
+.rc-edit-icon {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.12s ease;
+}
+
+.rule-cond-card:hover .rc-edit-icon,
+.rc-edit-icon:hover {
+  color: var(--gold-strong);
+  background: rgba(219, 182, 106, 0.12);
+  border-color: rgba(219, 182, 106, 0.35);
+}
+
+/* ---- Redesigned Per-Stage Condition Matrix inside Rule Editor Modal ---- */
+.cond-meta-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cond-stage-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(15, 19, 27, 0.85);
+  border: 1px solid var(--border);
+}
+
+.cond-stage-matrix-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cond-stage-matrix-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cond-stage-matrix-title strong {
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.cond-stage-matrix-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.cond-stage-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+}
+
+.cond-scope-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  cursor: pointer;
+  transition: all 0.14s ease;
+  min-width: 0;
+}
+
+.cond-scope-card:hover {
+  border-color: var(--border-strong);
+  background: rgba(34, 41, 56, 0.92);
+}
+
+.cond-scope-card.active {
+  border-color: rgba(219, 182, 106, 0.78);
+  background: rgba(219, 182, 106, 0.13);
+  box-shadow: 0 0 0 1px rgba(219, 182, 106, 0.28) inset;
+}
+
+.cond-scope-card.is-default {
+  border-style: dashed;
+}
+
+.cond-scope-card.is-default.active {
+  border-style: solid;
+}
+
+.cond-scope-card.is-hidden-stage:not(.active) {
+  opacity: 0.62;
+}
+
+.cond-scope-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cond-scope-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cond-scope-card.active .cond-scope-name {
+  color: var(--gold-strong);
+}
+
+.cond-scope-badge {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: rgba(219, 182, 106, 0.16);
+  color: #fde68a;
+  white-space: nowrap;
+}
+
+.stage-card-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  border: 1px solid transparent;
+  transition: all 0.12s ease;
+  flex-shrink: 0;
+}
+
+.stage-card-switch input {
+  display: none;
+}
+
+.stage-card-switch.is-on {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(74, 222, 128, 0.38);
+  color: #86efac;
+}
+
+.stage-card-switch.is-off {
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.25);
+  color: var(--text-muted);
+}
+
+.stage-card-switch.is-locked {
+  cursor: not-allowed;
+  opacity: 0.78;
+}
+
+.stage-card-summary {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.35;
+}
+
+.stage-card-summary.is-custom {
+  color: #fde68a;
+  font-weight: 500;
+}
+
+.cond-stage-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gold-strong);
+  box-shadow: 0 0 6px rgba(219, 182, 106, 0.65);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.cond-stage-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  padding-top: 4px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.cond-stage-status.is-custom {
+  color: #fde68a;
+}
+
+.cond-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cond-copy-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(219, 182, 106, 0.08);
+  border: 1px solid rgba(219, 182, 106, 0.32);
+}
+
+.cond-copy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fde68a;
+}
+
+.cond-copy-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cond-copy-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---- Row Diff Accent, Collapsible Chips & Quick-Add Strip ---- */
+.cond-row-card.is-stage-diff {
+  border-left: 3px solid var(--gold-strong);
+  background: rgba(219, 182, 106, 0.06);
+}
+
+.cond-type-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cond-row-diff-tag {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(219, 182, 106, 0.18);
+  color: #fde68a;
+  border: 1px solid rgba(219, 182, 106, 0.36);
+}
+
+.cond-chips-count {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.custom-chip-list.is-expanded {
+  max-height: 205px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.cond-chip-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px dashed rgba(219, 182, 106, 0.45);
+  background: rgba(219, 182, 106, 0.09);
+  color: #fde68a;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.cond-chip-toggle:hover {
+  background: rgba(219, 182, 106, 0.2);
+  border-style: solid;
+}
+
+.cond-quick-add-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.cond-quick-add-lbl {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.cond-quick-chip {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.cond-quick-chip:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+}
+
+.cond-quick-chip.is-or {
+  border-color: rgba(219, 182, 106, 0.42);
+  color: #fde68a;
+  background: rgba(219, 182, 106, 0.1);
+}
+
+.cond-quick-chip.is-or:hover {
+  background: rgba(219, 182, 106, 0.2);
+  border-color: var(--gold-strong);
 }
