@@ -136,6 +136,7 @@
     categoryDefaultSounds: {},
     valueTieredVoiceCategories: new Set(),
     knownItemSounds: {},
+    defaultMarketStageOverrides: {},
     detectedDirs: [],
     resolvedOutputDir: "",
     baseItemsCatalog: { classes: [], items: [] },
@@ -1333,6 +1334,7 @@
     ovSel.innerHTML = `
       <option value="">${escapeHtml(t("allOverrides"))}</option>
       <option value="auto_cutoff">${escapeHtml(t("onlyAutoCutoff"))}</option>
+      <option value="default_stage">${escapeHtml(t("onlyDefaultStage"))}</option>
       <option value="manual_stage">${escapeHtml(t("onlyManualStage"))}</option>
       <option value="has_hidden">${escapeHtml(t("onlyHasHidden"))}</option>
       <option value="all_shown">${escapeHtml(t("onlyAllShown"))}</option>
@@ -1536,15 +1538,16 @@
       })
       .join("");
 
-    const modeHtml = stInfo.isManual
+    const isModifiedFromDefault = Boolean(stInfo.isUserManual || (stInfo.hasDefaultPreset && !stInfo.isManual));
+    const modeHtml = isModifiedFromDefault
       ? `<span class="stage-mode-tag is-manual" title="${escapeHtml(t("tipStageModeManual"))}">${escapeHtml(
           t("stageModeManualTag")
         )}</span><button type="button" class="btn-reset-auto" data-market-reset-auto="${escapeHtml(
           it.engname
-        )}" title="${escapeHtml(t("tipResetItemAuto"))}" ${state.serverStopped ? "disabled" : ""}>↺</button>`
-      : `<span class="stage-mode-tag is-auto" title="${escapeHtml(t("tipStageModeAuto"))}">${escapeHtml(
-          t("stageModeAutoTag")
-        )}</span>`;
+        )}" title="${escapeHtml(
+          stInfo.hasDefaultPreset ? t("tipResetItemDefault") : t("tipResetItemAuto")
+        )}" ${state.serverStopped ? "disabled" : ""}>↺</button>`
+      : "";
     return `<div class="stage-pills">${pillsHtml}</div>${modeHtml}`;
   }
 
@@ -1632,6 +1635,16 @@
     const isFixedShow = mode === "fixed_show" || mode === "pin_tier";
     const isManualStage = mode === "stage_select" && Boolean(ov && ov.stages);
     const isManual = isFixedHide || isFixedShow || isManualStage;
+    const defOv = (state.defaultMarketStageOverrides || {})[eng] || null;
+    const hasDefaultPreset = Boolean(defOv && defOv.mode === "stage_select" && defOv.stages);
+    let isDefaultPreset = false;
+    if (isManualStage && hasDefaultPreset && !isFixedHide && !isFixedShow) {
+      const defStages = defOv.stages;
+      isDefaultPreset = Object.keys(defStages).every(
+        (k) => Boolean(ov.stages[k]) === Boolean(defStages[k])
+      );
+    }
+    const isUserManual = isManual && !isDefaultPreset;
     const hasPrice = Boolean(item && (item.price_e != null || item.price_d != null));
     const effE = hasPrice ? getItemPriceExalted(item) : 0;
     const stages = {};
@@ -1660,7 +1673,18 @@
           String(ov.sound_mode || "auto").toLowerCase() === "none" ||
           (String(ov.sound_mode || "auto").toLowerCase() === "custom" && ov.sound_file))
     );
-    return { ov, stages, isFixedHide, isManual, hasAnyHidden, floorId, hasCustomMedia };
+    return {
+      ov,
+      stages,
+      isFixedHide,
+      isManual,
+      isDefaultPreset,
+      isUserManual,
+      hasDefaultPreset,
+      hasAnyHidden,
+      floorId,
+      hasCustomMedia,
+    };
   }
 
   function updateGroupToggleButton(kind, btnId, groupKeys, forceExpanded) {
@@ -1885,7 +1909,8 @@
         if (det.view === "shown" && !stShown) return false;
       }
       if (ovF === "auto_cutoff" && stInfo.isManual) return false;
-      if (ovF === "manual_stage" && !stInfo.isManual) return false;
+      if (ovF === "default_stage" && !stInfo.isDefaultPreset) return false;
+      if (ovF === "manual_stage" && !stInfo.isUserManual) return false;
       if (ovF === "has_hidden" && !stInfo.hasAnyHidden) return false;
       if (ovF === "all_shown" && stInfo.hasAnyHidden) return false;
       if (ovF === "has_floor" && !stInfo.floorId) return false;
@@ -1956,7 +1981,7 @@
       list.forEach((it) => {
         if (state.selectedMarket.has(it.engname)) selCnt++;
         const stInfo = getMarketItemStageState(it, activeStages);
-        if (stInfo.isManual) manualCnt++;
+        if (stInfo.isUserManual) manualCnt++;
       });
 
       htmlParts.push(`
@@ -3792,10 +3817,15 @@
       .join("");
   }
 
+  function formatAutoPathForInput(rawVal) {
+    const s = String(rawVal || "").trim();
+    return !s || s.toLowerCase() === "auto" ? "" : s;
+  }
+
   function getEffectiveResolvedOutputPath() {
-    const raw = (state.config && state.config.output_dir) || "auto";
+    const raw = String((state.config && state.config.output_dir) || "auto").trim() || "auto";
     const matchedPreset = state.detectedDirs.find((d) => d.path === raw);
-    return (matchedPreset && matchedPreset.resolved) || (raw && raw !== "auto" ? raw : state.resolvedOutputDir) || "-";
+    return (matchedPreset && matchedPreset.resolved) || (raw.toLowerCase() !== "auto" ? raw : state.resolvedOutputDir) || "-";
   }
 
   function syncReplaceSoundsUI() {
@@ -3815,7 +3845,9 @@
 
   /* ---- TAB 3: Simplified Stages & Settings ---- */
   function renderSettings() {
-    $("outputDirInput").value = state.config.output_dir || "auto";
+    if ($("outputDirInput") && document.activeElement !== $("outputDirInput")) {
+      $("outputDirInput").value = formatAutoPathForInput(state.config.output_dir);
+    }
     $("soundStatusHint").textContent = t("soundHintFmt", { n: state.soundFiles.length });
     const displayResolved = getEffectiveResolvedOutputPath();
     $("resolvedOutputHint").textContent = t("resolvedOutputFmt", { path: displayResolved || "-" });
@@ -4230,6 +4262,24 @@
       btnBulkMarketStageHide.addEventListener("click", () => runBulkMarketStageAction(false));
     }
 
+    const resetMarketItemStageToDefault = (eng) => {
+      state.config.item_overrides = state.config.item_overrides || {};
+      const prev = state.config.item_overrides[eng];
+      const defOv = (state.defaultMarketStageOverrides || {})[eng] || null;
+      if (defOv && defOv.mode === "stage_select" && defOv.stages) {
+        const next = { ...(prev || {}), mode: "stage_select", stages: { ...defOv.stages } };
+        delete next.tier_id;
+        if (defOv.min_tier_id && !next.min_tier_id) next.min_tier_id = defOv.min_tier_id;
+        state.config.item_overrides[eng] = next;
+      } else if (prev) {
+        const next = { ...prev, mode: "auto" };
+        delete next.stages;
+        delete next.tier_id;
+        state.config.item_overrides[eng] = next;
+        cleanupMarketOverride(eng);
+      }
+    };
+
     const btnBulkMarketResetAuto = $("btnBulkMarketResetAuto");
     if (btnBulkMarketResetAuto) {
       btnBulkMarketResetAuto.addEventListener("click", () => {
@@ -4240,18 +4290,12 @@
           t("confirmBulkEditBody", { n: count, detail: t("btnBulkResetAuto") }),
           t("btnConfirm"),
           () => {
-            state.config.item_overrides = state.config.item_overrides || {};
             state.selectedMarket.forEach((eng) => {
-              const prev = state.config.item_overrides[eng];
-              if (!prev) return;
-              const next = { ...prev, mode: "auto" };
-              delete next.stages;
-              delete next.tier_id;
-              state.config.item_overrides[eng] = next;
-              cleanupMarketOverride(eng);
+              resetMarketItemStageToDefault(eng);
             });
             scheduleAutoSave();
             renderMarketTable();
+            renderMarketCutoffSidebar();
             applyReadOnlyLock();
             showToast(t("toastBulkResetAuto", { n: count }), "success");
           }
@@ -4770,17 +4814,9 @@
       if (resetAutoBtn) {
         if (state.serverStopped) return;
         const eng = resetAutoBtn.dataset.marketResetAuto;
-        state.config.item_overrides = state.config.item_overrides || {};
-        const prev = state.config.item_overrides[eng];
-        if (prev) {
-          const next = { ...prev, mode: "auto" };
-          delete next.stages;
-          delete next.tier_id;
-          state.config.item_overrides[eng] = next;
-          cleanupMarketOverride(eng);
-        }
-        scheduleAutoSave();
         const itemObj = ((state.prices && state.prices.items) || []).find((x) => x.engname === eng);
+        resetMarketItemStageToDefault(eng);
+        scheduleAutoSave();
         refreshMarketRowStageCellInPlace(resetAutoBtn.closest("tr"), itemObj);
         renderMarketCutoffSidebar();
         return;
@@ -5449,18 +5485,19 @@
 
     // TAB 3: Simplified Settings
     $("outputDirInput").addEventListener("input", (e) => {
-      state.config.output_dir = e.target.value.trim();
+      state.config.output_dir = String(e.target.value || "").trim() || "auto";
       scheduleAutoSave();
-      const matched = state.detectedDirs.find((d) => d.path === state.config.output_dir);
-      const disp = (matched && matched.resolved) || state.config.output_dir || state.resolvedOutputDir;
-      $("resolvedOutputHint").textContent = t("resolvedOutputFmt", { path: disp || "-" });
+      $("resolvedOutputHint").textContent = t("resolvedOutputFmt", { path: getEffectiveResolvedOutputPath() });
     });
 
     $("quickDirs").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-quick-dir]");
       if (!btn) return;
-      state.config.output_dir = btn.dataset.quickDir;
+      state.config.output_dir = btn.dataset.quickDir || "auto";
       scheduleAutoSave();
+      if ($("outputDirInput")) {
+        $("outputDirInput").value = formatAutoPathForInput(state.config.output_dir);
+      }
       renderSettings();
     });
 
@@ -7613,7 +7650,7 @@
       $("chkAutoCheckUpdate").checked = updCfg.auto_check_on_startup !== false;
     }
     if ($("updateDownloadDirInput") && document.activeElement !== $("updateDownloadDirInput")) {
-      $("updateDownloadDirInput").value = updCfg.download_dir || "auto";
+      $("updateDownloadDirInput").value = formatAutoPathForInput(updCfg.download_dir);
     }
     if ($("resolvedUpdateDirHint")) {
       $("resolvedUpdateDirHint").textContent = t("resolvedUpdateDirFmt", {
@@ -7764,7 +7801,7 @@
   async function startAppUpdateDownload() {
     if (state.serverStopped) return;
     const dirInp = $("updateDownloadDirInput");
-    const downloadDir = (dirInp && dirInp.value.trim()) || getAppUpdateConfig().download_dir || "auto";
+    const downloadDir = dirInp ? (dirInp.value.trim() || "auto") : (getAppUpdateConfig().download_dir || "auto");
     getAppUpdateConfig().download_dir = downloadDir;
     try {
       const res = await apiRequest("/api/app-update/download", {
@@ -7935,6 +7972,7 @@
       state.categoryDefaultSounds = data.category_default_sounds || {};
       state.valueTieredVoiceCategories = new Set(data.value_tiered_voice_categories || []);
       state.knownItemSounds = data.known_item_sounds || {};
+      state.defaultMarketStageOverrides = data.default_market_stage_overrides || {};
       state.detectedDirs = data.detected_dirs || [];
       state.resolvedOutputDir = data.resolved_output_dir || "";
       state.licenseText = data.license_text || "";
