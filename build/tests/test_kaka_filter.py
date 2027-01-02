@@ -641,18 +641,18 @@ Show # 增幅石
         tiers_by_id = {t["id"]: t for t in DEFAULT_PRICE_TIERS}
 
         # 1D Divine Gold (solid burnished gold bg) must be visually distinct from Rare gear (muted dark-gold on black)
-        self.assertNotEqual(tiers_by_id["tier_d1"]["background_color"], by_title["稀有装备"]["background_color"])
-        self.assertNotEqual(tiers_by_id["tier_d1"]["text_color"], by_title["稀有装备"]["text_color"])
-        self.assertEqual(by_title["稀有装备"]["play_effect"], "")
+        self.assertNotEqual(tiers_by_id["tier_d1"]["background_color"], by_title["开荒稀有装备"]["background_color"])
+        self.assertNotEqual(tiers_by_id["tier_d1"]["text_color"], by_title["开荒稀有装备"]["text_color"])
+        self.assertEqual(by_title["开荒稀有装备"]["play_effect"], "")
 
         # 100D White-Red-Gold must be the ONLY pure white background (no clash with tablets, meta normal gear, or uniques)
         t0_bg = tiers_by_id["tier_d100"]["background_color"]
-        for title in ("先驱石板筛选", "热门装备(普通)", "卡兰德之触", "巨灵币(83物等)"):
+        for title in ("先驱石板筛选", "白装 · 武器", "卡兰德之触", "巨灵币(83物等)"):
             self.assertNotEqual(by_title[title]["background_color"], t0_bg)
 
-        # 30D Red-Gold must NOT clash with high-iLvl gear (emerald green)
-        self.assertNotEqual(tiers_by_id["tier_d30"]["background_color"], by_title["高物等武器"]["background_color"])
-        self.assertEqual(by_title["高物等武器"]["play_effect"], "Green")
+        # 30D Red-Gold must NOT clash with high-iLvl white gear (crisp white background + dark ink text, zero green)
+        self.assertNotEqual(tiers_by_id["tier_d30"]["background_color"], by_title["白装 · 武器"]["background_color"])
+        self.assertEqual(by_title["白装 · 武器"]["play_effect"], "White")
 
         # 10D Purple-Gold must NOT clash with exceptional gear (deep plum-magenta / Pink)
         self.assertNotEqual(tiers_by_id["tier_d10"]["background_color"], by_title["卓越品质装备"]["background_color"])
@@ -764,15 +764,15 @@ Show # 增幅石
         self.assertIn("SetBackgroundColor 224 18 32 215", aug_blocks[0])
         self.assertIn("SetTextColor 112 236 138", aug_blocks[0])
 
-        # In 开荒装备, 阶级装备(稀有) MUST precede 稀有装备, and 阶级装备(魔法) MUST precede 魔法装备!
-        pos_tier_rare = txt.find("Show # 阶级装备(稀有)")
-        pos_rare = txt.find("Show # 稀有装备")
-        pos_tier_magic = txt.find("Show # 阶级装备(魔法)")
-        pos_magic = txt.find("Hide # 魔法装备")
+        # Tiered rare/magic rules MUST precede catch-all 开荒稀有装备 / Hide # 魔法装备(40级以上)!
+        pos_tier_rare = txt.find("Show # 军用武器 · 其余底材")
+        pos_rare = txt.find("Show # 开荒稀有装备")
+        pos_tier_magic = txt.find("Show # 魔法 · 高阶级通用蓝装")
+        pos_magic = txt.find("Hide # 魔法装备(40级以上)")
         self.assertGreater(pos_tier_rare, 0)
-        self.assertGreater(pos_rare, pos_tier_rare, "阶级装备(稀有) was shadowed by 稀有装备!")
+        self.assertGreater(pos_rare, pos_tier_rare, "军用武器 T2 was shadowed by 开荒稀有装备!")
         self.assertGreater(pos_tier_magic, 0)
-        self.assertGreater(pos_magic, pos_tier_magic, "阶级装备(魔法) was shadowed by Hide # 魔法装备!")
+        self.assertGreater(pos_magic, pos_tier_magic, "魔法 · 高阶级通用蓝装 was shadowed by Hide # 魔法装备(40级以上)!")
 
     def test_frozen_bundle_root_fallback_and_direct_poe2_dir(self) -> None:
         # Simulate a standalone single-file EXE dropped into an empty folder inside "Path of Exile 2"
@@ -1015,14 +1015,15 @@ Show # 增幅石
             self.assertTrue(hit, f"Missing block starting with {header!r}")
             return hit
 
-        # Verify key progression differences from Endgame -> Late (referencing 进阶 defaults)
-        self.assertIn("ItemLevel >= 80", find_block("Show # 热门装备(普通)"))
-        self.assertIn("UnidentifiedItemTier >= 4", find_block("Show # 阶级装备(稀有)"))
-        self.assertIn("Quality >= 15", find_block("Show # 品质装备(普通)"))
-        self.assertIn("Quality >= 10", find_block("Show # 品质药剂"))
+        # Verify key progression differences from Endgame -> Late
+        self.assertIn("ItemLevel >= 78", find_block("Show # 白装 · 武器"))
+        self.assertIn("UnidentifiedItemTier >= 4", find_block("Show # 军用武器 · 其余底材"))
+        self.assertTrue(find_block("Hide # 品质装备(普通·换品质材料)").startswith("Hide"))
+        self.assertIn("Quality >= 15", find_block("Show # 品质药剂"))
         self.assertIn("Quality >= 10", find_block("Show # 品质咒符"))
-        self.assertTrue(find_block("Hide # 稀有装备").startswith("Hide"))
-        self.assertTrue(find_block("Hide # 剩余项链、戒指(稀有)").startswith("Hide"))
+        self.assertTrue(find_block("Hide # 带孔装备(拆巧匠石碎片)").startswith("Hide"))
+        self.assertTrue(find_block("Hide # 开荒稀有装备").startswith("Hide"))
+        self.assertTrue(find_block("Hide # 开荒首饰(稀有)").startswith("Hide"))
         self.assertTrue(find_block("Hide # 终极生命/魔力药剂(普通)").startswith("Hide"))
         # Orb of Augmentation remains Show in Late (only hidden starting in Speed)
         aug_blk = next(b for b in blocks if '"Orb of Augmentation"' in b)
@@ -1044,7 +1045,7 @@ Show # 增幅石
         self.assertNotIn("Medved's Crest of the Circle", cfg["item_overrides"])
         # Duplicate-titled 卓越三孔装备(单手/防具) keeps Sockets 3 without Corrupted False across all stages
         sock3_onehand = next(r for r in cfg["rules"] if r["title"] == "卓越三孔装备(单手/防具)")
-        self.assertEqual(sock3_onehand["extra_conditions"], ["Sockets 3"])
+        self.assertEqual(sock3_onehand["extra_conditions"], ["Rarity <= Rare", "Sockets >= 3"])
         self.assertNotIn("Corrupted False", str(sock3_onehand.get("stage_conditions") or {}))
 
         # Verify legacy 5-stage config.json migrates cleanly to 6 stages without losing user edits
@@ -1107,9 +1108,9 @@ Show # 增幅石
             self.assertEqual(sp["min_price"], 2.0)
             po = next(s for s in migrated["stages"] if s["id"] == "price_only")
             self.assertTrue(po["strict_price_currency"])
-            # Custom rule inherits endgame action ("Show"); template rule "稀有装备" gets late default ("Hide")!
+            # Custom rule inherits endgame action ("Show"); upgraded template rule "开荒稀有装备" gets late default ("Hide")!
             r_custom = next(r for r in migrated["rules"] if r["id"] == "rule_custom_keep")
-            r_rare = next(r for r in migrated["rules"] if r["id"] == "rule_tpl_rare")
+            r_rare = next(r for r in migrated["rules"] if r["id"] == "rule_0218")
             self.assertEqual(r_custom["stage_actions"]["late"], "Show")
             self.assertEqual(r_rare["stage_actions"]["late"], "Hide")
             self.assertEqual(r_custom["stage_actions"]["price_only"], "Hide")
@@ -1845,6 +1846,7 @@ Show # 增幅石
             "增幅石.mp3",
             "星辉矿石.mp3",
             "符文.mp3",
+            "精魂宝石.mp3",
             "曼波.mp3",
         }
         snapshot = {
@@ -1952,7 +1954,7 @@ Show # 增幅石
                     r["price_mode"] = "auto"
             tmp_storage.save_config(v4_cfg)
             migrated = tmp_storage.load_config()
-            self.assertEqual(migrated["version"], 27)
+            self.assertEqual(migrated["version"], 48)
             tl = next(t for t in migrated["price_tiers"] if t["id"] == "tier_low")
             self.assertEqual(tl["sound_mode"], "keep")
             self.assertEqual(tl["voice_level"], "low")
@@ -1973,16 +1975,18 @@ Show # 增幅石
             self.assertIn("rule_0230", rule_by_id)
             self.assertNotIn("rule_0083", rule_by_id)  # legacy 超级精华 pruned from rules
             self.assertNotIn("rule_0010", rule_by_id)  # legacy 点金石 pruned from rules
-            # Synthetic international "(Level N)" uncut gem rows must never emit bogus BaseType blocks in Layer 3
+            # Level-specific Uncut Gems are now owned directly by Market (Spirit Lv11 = 11000 -> Show in Endgame)
             snap_with_gem = {
                 **snapshot,
                 "items": [
                     *snapshot["items"],
-                    {"engname": "Uncut Spirit Gem (Level 11)", "item_name": "未切割精魂宝石 (11级)", "category": "技能宝石", "price_e": 30.0, "price_c": 0.88},
+                    {"engname": "Uncut Spirit Gem (Level 11)", "item_name": "未切割的精魂宝石（等级 11）", "category": "未切割的宝石", "price_e": 30.0, "price_c": 0.88},
                 ],
             }
-            eg_txt2, _ = build_stage_filter_text(eg_st, cfg, snap_with_gem, sound_prefix="卡卡音效", available_sounds=available_sounds)
-            self.assertNotIn("Uncut Spirit Gem (Level 11)", eg_txt2)
+            eg_txt2, _ = build_stage_filter_text(eg_st, migrated, snap_with_gem, sound_prefix="卡卡音效", available_sounds=available_sounds)
+            gem11_blk = next((b for b in eg_txt2.split("\n\n") if '"Uncut Spirit Gem (Level 11)"' in b), "")
+            self.assertTrue(gem11_blk.startswith("Show # [按阶段显示]"))
+            self.assertIn("精魂宝石.mp3", gem11_blk)
             # rule_0199 (已鉴定项链) must have properly quoted "Marchioness'"
             self.assertIn('"Marchioness\'"', eg_txt2)
 
@@ -2238,7 +2242,7 @@ Show # 增幅石
         self.assertFalse(any(str(r.get("id") or "").startswith("rule_fallback_") for r in cfg["rules"]))
         self.assertNotIn("类别兜底", txt_mf)
         hide_idx = txt_mf.index('"Lesser Essence of the Mind"')
-        global_idx = txt_mf.index("Show # 全局兜底")
+        global_idx = txt_mf.index("Show # 未知新物品提醒")
         self.assertLess(hide_idx, global_idx, "Known hidden items must match Hide BEFORE the global Show!")
 
         # 5. Custom stage creation/deletion clones & cleans stage_select booleans in item_overrides
@@ -2372,7 +2376,7 @@ Show # 增幅石
             }
             st.save_config(v14_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 27)
+            self.assertEqual(mig["version"], 48)
             self.assertNotIn("high_value_auto_show", mig)
             # User custom Regal Shard (11000) & Bear Idol (fixed_hide) preserved untouched!
             self.assertTrue(mig["item_overrides"]["Regal Shard"]["stages"]["endgame"])
@@ -2428,16 +2432,18 @@ Show # 增幅石
             st = DEFAULT_MARKET_STAGE_OVERRIDES[eng]["stages"]
             return "".join("1" if st[k] else "0" for k in ("campaign", "endgame", "late", "speed", "mf"))
 
-        # 1. Default patterns match Jianxin 5 stages
+        # 1. Default patterns match curated 5-stage gem & scroll defaults
         self.assertEqual(pat("Scroll of Wisdom"), "10000")
-        self.assertEqual(pat("Uncut Skill Gem (Level 19)"), "11110")
+        for lvl in range(19, 21):
+            self.assertEqual(pat(f"Uncut Skill Gem (Level {lvl})"), "11111")
         for lvl in range(1, 19):
-            self.assertEqual(pat(f"Uncut Skill Gem (Level {lvl})"), "11100")
+            self.assertEqual(pat(f"Uncut Skill Gem (Level {lvl})"), "11000")
+        for lvl in range(18, 21):
+            self.assertEqual(pat(f"Uncut Spirit Gem (Level {lvl})"), "11111")
+        for lvl in range(4, 18):
+            self.assertEqual(pat(f"Uncut Spirit Gem (Level {lvl})"), "11000")
         for lvl in range(1, 6):
             self.assertEqual(pat(f"Uncut Support Gem (Level {lvl})"), "11110")
-        self.assertNotIn("Uncut Skill Gem (Level 20)", DEFAULT_MARKET_STAGE_OVERRIDES)
-        self.assertNotIn("Uncut Spirit Gem (Level 20)", DEFAULT_MARKET_STAGE_OVERRIDES)
-        self.assertNotIn("Uncut Spirit Gem (Level 11)", DEFAULT_MARKET_STAGE_OVERRIDES)
 
         # 2. Scroll of Wisdom & Uncut Gem behavior across stages
         storage = KaKaStorage(PROJECT_ROOT)
@@ -2447,46 +2453,57 @@ Show # 增幅石
             "divine_to_exalted": 600.0,
             "chaos_to_exalted": 35.0,
             "items": [
-                {"engname": "Scroll of Wisdom", "item_name": "知识卷轴", "category": "通货仓库", "price_e": 0.01, "price_c": 0.0, "price_d": 0.0},
-                {"engname": "Uncut Skill Gem (Level 19)", "item_name": "未切割技能宝石 (19级)", "category": "技能宝石", "price_e": 40.0, "price_c": 1.14, "price_d": 0.067},
-                {"engname": "Uncut Skill Gem (Level 18)", "item_name": "未切割技能宝石 (18级)", "category": "技能宝石", "price_e": 0.5, "price_c": 0.014, "price_d": 0.001},
-                {"engname": "Uncut Support Gem (Level 3)", "item_name": "未切割辅助宝石 (3级)", "category": "技能宝石", "price_e": 5.0, "price_c": 0.14, "price_d": 0.008},
+                {"engname": "Scroll of Wisdom", "item_name": "知识卷轴", "category": "通货", "price_e": 0.01, "price_c": 0.0, "price_d": 0.0},
+                {"engname": "Uncut Skill Gem (Level 19)", "item_name": "未切割的技能宝石（等级 19）", "category": "未切割的宝石", "price_e": 40.0, "price_c": 1.14, "price_d": 0.067},
+                {"engname": "Uncut Skill Gem (Level 18)", "item_name": "未切割的技能宝石（等级 18）", "category": "未切割的宝石", "price_e": 0.5, "price_c": 0.014, "price_d": 0.001},
+                {"engname": "Uncut Spirit Gem (Level 18)", "item_name": "未切割的精魂宝石（等级 18）", "category": "未切割的宝石", "price_e": 20.0, "price_c": 0.57, "price_d": 0.033},
+                {"engname": "Uncut Spirit Gem (Level 17)", "item_name": "未切割的精魂宝石（等级 17）", "category": "未切割的宝石", "price_e": 20.0, "price_c": 0.57, "price_d": 0.033},
+                {"engname": "Uncut Support Gem (Level 3)", "item_name": "未切割的辅助宝石（等级 3）", "category": "未切割的宝石", "price_e": 5.0, "price_c": 0.14, "price_d": 0.008},
             ],
         }
         camp = next(s for s in cfg["stages"] if s["id"] == "campaign")
         endgame = next(s for s in cfg["stages"] if s["id"] == "endgame")
+        late = next(s for s in cfg["stages"] if s["id"] == "late")
         speed = next(s for s in cfg["stages"] if s["id"] == "speed")
         mf = next(s for s in cfg["stages"] if s["id"] == "mf")
 
-        # Campaign default: Scroll of Wisdom ALWAYS Shows throughout Campaign (no AreaLevel < 25 hide!)
+        # Campaign default: Scroll of Wisdom & all Uncut Gems Show directly via Market Layer 2B-2
         txt_camp, _ = build_stage_filter_text(camp, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
         scroll_camp_blks = [b for b in txt_camp.split("\n\n") if '"Scroll of Wisdom"' in b]
         self.assertEqual(len(scroll_camp_blks), 1)
         self.assertTrue(scroll_camp_blks[0].startswith("Show # [按阶段显示]"))
         self.assertNotIn("AreaLevel < 25", scroll_camp_blks[0])
-        # Untouched gems defer to rule_0140/0141/0144 (no redundant Level 18 / Support Level 3 blocks in Campaign!)
-        self.assertNotIn("Uncut Skill Gem (Level 18)", txt_camp)
-        self.assertNotIn("Uncut Support Gem (Level 3)", txt_camp)
+        self.assertTrue(next(b for b in txt_camp.split("\n\n") if '"Uncut Skill Gem (Level 18)"' in b).startswith("Show # [按阶段显示]"))
+        self.assertTrue(next(b for b in txt_camp.split("\n\n") if '"Uncut Support Gem (Level 3)"' in b).startswith("Show # [按阶段显示]"))
 
-        # Endgame default: Scroll of Wisdom is Hidden
+        # Endgame default: Scroll of Wisdom is Hidden; all Uncut Gems still Show
         txt_eg, _ = build_stage_filter_text(endgame, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
         scroll_eg_blks = [b for b in txt_eg.split("\n\n") if '"Scroll of Wisdom"' in b]
         self.assertTrue(scroll_eg_blks and scroll_eg_blks[0].startswith("Hide"))
+        self.assertTrue(next(b for b in txt_eg.split("\n\n") if '"Uncut Skill Gem (Level 18)"' in b).startswith("Show # [按阶段显示]"))
+        self.assertTrue(next(b for b in txt_eg.split("\n\n") if '"Uncut Spirit Gem (Level 17)"' in b).startswith("Show # [按阶段显示]"))
 
-        # MF default: Level 19 Skill Gem follows its explicit 11110 stage_select (Hide in MF);
-        # no secret HV guard overrides an explicit manual stage switch!
+        # Late/MF default: Skill Lv19+ & Spirit Lv18+ Show; Skill <=18 & Spirit <=17 Hide
+        txt_late, _ = build_stage_filter_text(late, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
+        self.assertTrue(next(b for b in txt_late.split("\n\n") if '"Uncut Skill Gem (Level 19)"' in b).startswith("Show"))
+        self.assertTrue(next(b for b in txt_late.split("\n\n") if '"Uncut Skill Gem (Level 18)"' in b).startswith("Hide"))
+        self.assertTrue(next(b for b in txt_late.split("\n\n") if '"Uncut Spirit Gem (Level 18)"' in b).startswith("Show"))
+        self.assertTrue(next(b for b in txt_late.split("\n\n") if '"Uncut Spirit Gem (Level 17)"' in b).startswith("Hide"))
+
         txt_mf, _ = build_stage_filter_text(mf, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
         self.assertNotIn("[高价防漏]", txt_mf)
         gem19_mf_blks = [b for b in txt_mf.split("\n\n") if '"Uncut Skill Gem (Level 19)"' in b]
-        self.assertTrue(gem19_mf_blks and gem19_mf_blks[0].startswith("Hide"))
+        self.assertTrue(gem19_mf_blks and gem19_mf_blks[0].startswith("Show # [按阶段显示]"))
+        sup3_mf_blks = [b for b in txt_mf.split("\n\n") if '"Uncut Support Gem (Level 3)"' in b]
+        self.assertTrue(sup3_mf_blks and sup3_mf_blks[0].startswith("Hide"))
 
         # User manual toggles take true effect:
         # (a) Turn Scroll of Wisdom OFF in Campaign & ON in Endgame
         cfg["item_overrides"]["Scroll of Wisdom"]["stages"]["campaign"] = False
         cfg["item_overrides"]["Scroll of Wisdom"]["stages"]["endgame"] = True
-        # (b) Turn Uncut Skill Gem (Level 18) ON in Speed & Level 19 ON in MF (deviates from base rule -> emits Show!)
+        # (b) Turn Uncut Skill Gem (Level 18) ON in Speed & Level 19 OFF in MF
         cfg["item_overrides"]["Uncut Skill Gem (Level 18)"]["stages"]["speed"] = True
-        cfg["item_overrides"]["Uncut Skill Gem (Level 19)"]["stages"]["mf"] = True
+        cfg["item_overrides"]["Uncut Skill Gem (Level 19)"]["stages"]["mf"] = False
 
         txt_camp2, _ = build_stage_filter_text(camp, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
         self.assertTrue(next(b for b in txt_camp2.split("\n\n") if '"Scroll of Wisdom"' in b).startswith("Hide"))
@@ -2497,7 +2514,7 @@ Show # 增幅石
         self.assertTrue(gem18_spd.startswith("Show # [按阶段显示]"))
         txt_mf2, _ = build_stage_filter_text(mf, cfg, snap, sound_prefix="卡卡音效", available_sounds=sfx)
         gem19_mf2 = next((b for b in txt_mf2.split("\n\n") if '"Uncut Skill Gem (Level 19)"' in b), "")
-        self.assertTrue(gem19_mf2.startswith("Show # [按阶段显示]"))
+        self.assertTrue(gem19_mf2.startswith("Hide"))
 
         # 3. Non-destructive v15 -> v20 migration keeps user edits intact while seeding absent defaults
         with tempfile.TemporaryDirectory() as tmp:
@@ -2513,7 +2530,7 @@ Show # 增幅石
             }
             st.save_config(v15_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 27)
+            self.assertEqual(mig["version"], 48)
             self.assertFalse(mig["item_overrides"]["Scroll of Wisdom"]["stages"]["endgame"])
             self.assertTrue(mig["item_overrides"]["Scroll of Wisdom"]["stages"]["campaign"])
             self.assertFalse(mig["item_overrides"]["Uncut Skill Gem (Level 18)"]["stages"]["speed"])
@@ -2658,17 +2675,20 @@ Show # 增幅石
             st_map = DEFAULT_MARKET_STAGE_OVERRIDES[f"Thaumaturgic Flux (Level {lvl})"]["stages"]
             self.assertEqual("".join("1" if st_map[k] else "0" for k in ("campaign", "endgame", "late", "speed", "mf")), "11000")
 
-        # 5. Filter builder emits Bloodstone of Sevira (unpriced catalog item) cleanly while deferring Liquid Verisium / Wombgift / Flux 8 to base rules
+        # 5. Filter builder emits Bloodstone of Sevira & Thaumaturgic Flux (Level 8) cleanly via Market layers
         cfg = storage.build_default_config()
         sfx = set(storage.list_sound_files())
         mf_stage = next(s for s in cfg["stages"] if s["id"] == "mf")
         txt_mf, _ = build_stage_filter_text(mf_stage, cfg, full_snap, sound_prefix="卡卡音效", available_sounds=sfx)
         self.assertIn('"Bloodstone of Sevira"', txt_mf)
-        self.assertNotIn("Thaumaturgic Flux (Level 8)", txt_mf)
-        # User toggling Thaumaturgic Flux (Level 8) ON in MF emits explicit Show override!
+        flux8_mf_blk = next((b for b in txt_mf.split("\n\n") if '"Thaumaturgic Flux (Level 8)"' in b), "")
+        self.assertTrue(flux8_mf_blk.startswith("Hide # [按阶段隐藏]"))
+        # User toggling Thaumaturgic Flux (Level 8) ON in MF emits explicit Show override with 秘术溶剂.mp3!
         cfg["item_overrides"]["Thaumaturgic Flux (Level 8)"]["stages"]["mf"] = True
         txt_mf2, _ = build_stage_filter_text(mf_stage, cfg, full_snap, sound_prefix="卡卡音效", available_sounds=sfx)
-        self.assertIn('"Thaumaturgic Flux (Level 8)"', txt_mf2)
+        flux8_mf_show = next((b for b in txt_mf2.split("\n\n") if '"Thaumaturgic Flux (Level 8)"' in b), "")
+        self.assertTrue(flux8_mf_show.startswith("Show # [按阶段显示]"))
+        self.assertIn("秘术溶剂.mp3", flux8_mf_show)
 
     def test_v18_jianxin_5stage_exact_alignment_and_classes(self) -> None:
         from core.models import (
@@ -2756,7 +2776,7 @@ Show # 增幅石
             }
             st.save_config(v17_cfg)
             loaded = st.load_config()
-            self.assertEqual(loaded["version"], 27)
+            self.assertEqual(loaded["version"], 48)
             # Untouched legacy default Fenumus' Rune of Agony released cleanly to live auto
             self.assertNotIn("Fenumus' Rune of Agony", loaded["item_overrides"])
             # User-customized Charging Rune stays untouched!
@@ -2836,7 +2856,7 @@ Show # 增幅石
             }
             st.save_config(v18_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 27)
+            self.assertEqual(mig["version"], 48)
             self.assertNotIn("category_stage_cutoffs", mig)
             self.assertNotIn("high_value_auto_show", mig)
             # Untouched legacy Vorana released cleanly to live auto
@@ -2900,7 +2920,7 @@ Show # 增幅石
         """
         storage = KaKaStorage(PROJECT_ROOT)
         cfg = storage.build_default_config()
-        self.assertEqual(cfg["version"], 27)
+        self.assertEqual(cfg["version"], 48)
         self.assertNotIn("high_value_auto_show", cfg)
         self.assertNotIn("category_stage_cutoffs", cfg)
 
@@ -3005,7 +3025,7 @@ Show # 增幅石
             }
             st.save_config(v19_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 27)
+            self.assertEqual(mig["version"], 48)
             self.assertNotIn("high_value_auto_show", mig)
             self.assertNotIn("category_stage_cutoffs", mig)
             mig_st = {s["id"]: s for s in mig["stages"]}
@@ -3110,7 +3130,7 @@ Show # 增幅石
 
         # Custom equipment rule & built-in gear rules work normally in price_only!
         self.assertIn("Show # [自定义规则] 纯价格自选决斗法杖", txt_po)
-        self.assertIn("Show # 超级传奇", txt_po)
+        self.assertIn("Show # 双瓦传奇", txt_po)
         # Toggling the custom rule OFF for price_only switches it to Hide cleanly
         cfg["rules"][-1]["stage_actions"]["price_only"] = "Hide"
         txt_po_off, _ = build_stage_filter_text(po_stage, cfg, snap, sound_prefix="卡卡音效")
@@ -3134,7 +3154,7 @@ Show # 增幅石
                     r["stage_actions"].pop("price_only", None)
             st.save_config(v20_cfg)
             mig = st.load_config()
-            self.assertEqual(mig["version"], 27)
+            self.assertEqual(mig["version"], 48)
             self.assertEqual(len(mig["stages"]), 6)
             self.assertEqual(mig["stages"][3]["min_price"], 3.5)
             self.assertEqual(mig["stages"][5]["id"], "price_only")
@@ -3308,7 +3328,7 @@ Show # 增幅石
             st.save_config(v24_cfg)
 
             mig = st.load_config()
-            self.assertEqual(mig["version"], 27)
+            self.assertEqual(mig["version"], 48)
             # Untouched 11100 -> 11000
             self.assertFalse(mig["item_overrides"]["Lesser Essence of Abrasion"]["stages"]["late"])
             self.assertTrue(mig["item_overrides"]["Lesser Essence of Abrasion"]["stages"]["endgame"])
@@ -3445,7 +3465,7 @@ Show # 增幅石
         )
 
         # 1. Version & repository constants
-        self.assertEqual(APP_VERSION, "0.3.3")
+        self.assertEqual(APP_VERSION, "0.4.1")
         self.assertEqual(GITHUB_REPO_OWNER, "KakaWan")
         self.assertEqual(GITHUB_REPO_NAME, "POE2_KaKaFilter")
 
@@ -3625,20 +3645,21 @@ Show # 增幅石
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
                 with opener.open(f"{base}/api/state", timeout=5) as r:
                     st = json.loads(r.read().decode("utf-8"))
-                self.assertEqual(st["app_version"], "0.3.3")
+                self.assertEqual(st["app_version"], "0.4.1")
                 self.assertIn("KakaWan/POE2_KaKaFilter", st["github_releases_url"])
                 self.assertTrue(st["config"]["app_update"]["auto_check_on_startup"])
 
+                fake_web_release = dict(fake_release_payload, tag_name="v0.5.0", name="KaKa Filter v0.5.0")
                 with mock.patch(
                     "core.updater.urllib.request.urlopen",
-                    return_value=_FakeResp(json.dumps(fake_release_payload).encode("utf-8")),
+                    return_value=_FakeResp(json.dumps(fake_web_release).encode("utf-8")),
                 ):
                     req = urllib.request.Request(f"{base}/api/app-update/check", data=b"{}", method="POST")
                     with opener.open(req, timeout=5) as r:
                         chk_res = json.loads(r.read().decode("utf-8"))
                     self.assertTrue(chk_res["ok"])
                     self.assertTrue(chk_res["release"]["has_update"])
-                    self.assertEqual(chk_res["release"]["latest_version"], "0.4.0")
+                    self.assertEqual(chk_res["release"]["latest_version"], "0.5.0")
 
                 dl_target_dir = pathlib.Path(tmp) / "web_dl_dir"
                 with mock.patch("core.updater.urllib.request.urlopen", return_value=_FakeResp(fake_zip_bytes)):
@@ -3713,19 +3734,19 @@ Show # 增幅石
         missing_tpl_bts = sorted({bt for r in tpl_rules for bt in (r.get("base_types") or []) if bt not in zh_by_en})
         self.assertEqual(missing_tpl_bts, [])
 
-        # 2. All 113 built-in rules have plain-language notes and clean titles
+        # 2. All built-in rules have plain-language notes and clean titles
         by_id = {r["id"]: r for r in tpl_rules}
-        self.assertEqual(len(tpl_rules), 113)
+        self.assertEqual(len(tpl_rules), 100)
         for r in tpl_rules:
             note = str(r.get("note") or "").strip()
             self.assertTrue(bool(note) and cjk.search(note), f"Rule {r['id']} ({r['title']}) missing Chinese note")
-        self.assertEqual(by_id["rule_0030"]["title"], "知识卷轴(25级以上)")
         self.assertEqual(by_id["rule_0165"]["title"], "其余先驱石板")
         self.assertEqual(by_id["rule_0221"]["title"], "魔法装备(40级以上)")
         self.assertEqual(by_id["rule_0224"]["title"], "普通装备(20级以上)")
 
-        # 3. Explicit AreaLevel conditions on rule_0030 / rule_0221 / rule_0224
-        self.assertIn("AreaLevel >= 25", by_id["rule_0030"]["extra_conditions"])
+        # 3. Explicit AreaLevel conditions on rule_0221 / rule_0224 (Scroll of Wisdom moved to Market tab)
+        self.assertNotIn("rule_0029", by_id)
+        self.assertNotIn("rule_0030", by_id)
         self.assertIn("AreaLevel >= 40", by_id["rule_0221"]["extra_conditions"])
         self.assertIn("AreaLevel >= 20", by_id["rule_0224"]["extra_conditions"])
 
@@ -3736,32 +3757,25 @@ Show # 增幅石
         self.assertIn('data-unified-note="1"', app_js)
 
         # 5. Speed & MF regular white gear rules require ItemLevel >= 82 while keeping Chance/special bases intact
-        self.assertEqual(
-            by_id["rule_0188"]["stage_conditions"]["speed"],
-            ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"],
-        )
-        self.assertEqual(
-            by_id["rule_0188"]["stage_conditions"]["mf"],
-            ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"],
-        )
-        self.assertEqual(
-            by_id["rule_0206"]["stage_conditions"]["speed"],
-            ["Rarity Normal", "ItemLevel >= 82"],
-        )
-        self.assertEqual(
-            by_id["rule_0206"]["stage_conditions"]["mf"],
-            ["Rarity Normal", "ItemLevel >= 82"],
-        )
+        for white_rid in ("rule_0186", "rule_0187", "rule_0206"):
+            self.assertEqual(
+                by_id[white_rid]["stage_conditions"]["speed"],
+                ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"],
+            )
+            self.assertEqual(
+                by_id[white_rid]["stage_conditions"]["mf"],
+                ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"],
+            )
         self.assertEqual(by_id["rule_0191"]["extra_conditions"], ["Rarity Normal", "Corrupted False"])
         self.assertEqual(by_id["rule_0192"]["extra_conditions"], ["Rarity Normal", "ItemLevel = 75"])
         cfg_def = storage.build_default_config()
         for sid in ("speed", "mf"):
             st_obj = next(s for s in cfg_def["stages"] if s["id"] == sid)
             txt_stage, _ = build_stage_filter_text(st_obj, cfg_def, None)
-            blk_188 = next(b for b in txt_stage.split("\n\n") if "热门装备(普通)" in b)
-            blk_206 = next(b for b in txt_stage.split("\n\n") if "高价值项链、戒指(普通)" in b)
-            self.assertIn("ItemLevel >= 82", blk_188)
-            self.assertNotIn("ItemLevel >= 81", blk_188)
+            blk_186 = next(b for b in txt_stage.split("\n\n") if "白装 · 武器" in b)
+            blk_206 = next(b for b in txt_stage.split("\n\n") if "白装 · 实用基底底材" in b)
+            self.assertIn("ItemLevel >= 82", blk_186)
+            self.assertNotIn("ItemLevel >= 81", blk_186)
             self.assertIn("ItemLevel >= 82", blk_206)
             self.assertNotIn("ItemLevel >= 75", blk_206)
 
@@ -3770,13 +3784,13 @@ Show # 增幅石
         cfg = storage.build_default_config()
 
         # 1. Built-in rule with default condition_rows + per-stage stage_condition_rows (including OR branch)
-        r_188 = next(r for r in cfg["rules"] if r["id"] == "rule_0188")
-        r_188["condition_rows"] = [
+        r_186 = next(r for r in cfg["rules"] if r["id"] == "rule_0186")
+        r_186["condition_rows"] = [
             {"logic": "AND", "type": "BaseType", "values": ["Gemini Bow"], "exact": True},
             {"logic": "AND", "type": "Rarity", "values": ["Normal"]},
             {"logic": "AND", "type": "ItemLevel", "op": ">=", "value": 78},
         ]
-        r_188["stage_condition_rows"] = {
+        r_186["stage_condition_rows"] = {
             "speed": [
                 {"logic": "AND", "type": "BaseType", "values": ["Gemini Bow"], "exact": True},
                 {"logic": "AND", "type": "Rarity", "values": ["Normal"]},
@@ -3823,21 +3837,21 @@ Show # 增幅石
 
         stages_by_id = {s["id"]: s for s in cfg["stages"]}
 
-        # Endgame inherits default condition_rows (ItemLevel >= 78 for rule_0188, >= 65 for custom)
+        # Endgame inherits default condition_rows (ItemLevel >= 78 for rule_0186, >= 65 for custom)
         txt_end, _ = build_stage_filter_text(stages_by_id["endgame"], cfg, None)
-        end_188 = [b for b in txt_end.split("\n\n") if "热门装备(普通)" in b]
-        self.assertEqual(len(end_188), 1)
-        self.assertIn("ItemLevel >= 78", end_188[0])
+        end_186 = [b for b in txt_end.split("\n\n") if "白装 · 武器" in b]
+        self.assertEqual(len(end_186), 1)
+        self.assertIn("ItemLevel >= 78", end_186[0])
         end_cust = [b for b in txt_end.split("\n\n") if "分阶段自定义测试底材" in b]
         self.assertEqual(len(end_cust), 1)
         self.assertIn("ItemLevel >= 65", end_cust[0])
 
         # Speed uses its stage_condition_rows override (ItemLevel >= 82 and >= 84)
         txt_spd, _ = build_stage_filter_text(stages_by_id["speed"], cfg, None)
-        spd_188 = [b for b in txt_spd.split("\n\n") if "热门装备(普通)" in b]
-        self.assertEqual(len(spd_188), 1)
-        self.assertIn("ItemLevel >= 82", spd_188[0])
-        self.assertNotIn("ItemLevel >= 78", spd_188[0])
+        spd_186 = [b for b in txt_spd.split("\n\n") if "白装 · 武器" in b]
+        self.assertEqual(len(spd_186), 1)
+        self.assertIn("ItemLevel >= 82", spd_186[0])
+        self.assertNotIn("ItemLevel >= 78", spd_186[0])
         spd_cust = [b for b in txt_spd.split("\n\n") if "分阶段自定义测试底材" in b]
         self.assertEqual(len(spd_cust), 1)
         self.assertIn("ItemLevel >= 84", spd_cust[0])
@@ -3845,11 +3859,11 @@ Show # 增幅石
 
         # MF expands its OR branch into 2 sibling blocks without affecting other stages
         txt_mf, _ = build_stage_filter_text(stages_by_id["mf"], cfg, None)
-        mf_188 = [b for b in txt_mf.split("\n\n") if "热门装备(普通)" in b]
-        self.assertEqual(len(mf_188), 2)
-        self.assertIn("ItemLevel >= 83", mf_188[0])
-        self.assertIn("Warmonger Bow", mf_188[1])
-        self.assertIn("Quality >= 20", mf_188[1])
+        mf_186 = [b for b in txt_mf.split("\n\n") if "白装 · 武器" in b]
+        self.assertEqual(len(mf_186), 2)
+        self.assertIn("ItemLevel >= 83", mf_186[0])
+        self.assertIn("Warmonger Bow", mf_186[1])
+        self.assertIn("Quality >= 20", mf_186[1])
 
         # 3. Stage clone & delete propagate stage_condition_rows cleanly
         import shutil
@@ -3863,13 +3877,13 @@ Show # 增幅石
             svc.storage.save_config(cfg)
             created = svc.create_stage("测试刷图", template_stage_id="mf", short_label="测")
             new_sid = created["stage"]["id"]
-            cloned_188 = next(r for r in created["config"]["rules"] if r["id"] == "rule_0188")
-            self.assertIn(new_sid, cloned_188.get("stage_condition_rows", {}))
-            self.assertEqual(len(cloned_188["stage_condition_rows"][new_sid]), 5)
+            cloned_186 = next(r for r in created["config"]["rules"] if r["id"] == "rule_0186")
+            self.assertIn(new_sid, cloned_186.get("stage_condition_rows", {}))
+            self.assertEqual(len(cloned_186["stage_condition_rows"][new_sid]), 5)
 
             deleted = svc.delete_stage(new_sid)
-            cleaned_188 = next(r for r in deleted["config"]["rules"] if r["id"] == "rule_0188")
-            self.assertNotIn(new_sid, cleaned_188.get("stage_condition_rows", {}))
+            cleaned_186 = next(r for r in deleted["config"]["rules"] if r["id"] == "rule_0186")
+            self.assertNotIn(new_sid, cleaned_186.get("stage_condition_rows", {}))
 
         # 4. Frontend UI wiring & i18n keys exist
         idx_html = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
@@ -3903,6 +3917,1352 @@ Show # 增幅石
             "btnCopySelectAllStages",
         ):
             self.assertIn(key, i18n_js)
+
+    def test_v30_currency_dedup_breach_section_notes_and_category_mgmt(self) -> None:
+        import shutil
+
+        from kaka_filter.core.models import KNOWN_ITEM_SOUNDS
+        from kaka_filter.core.rule_notes import BUILTIN_RULE_NOTES
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        tpl_rules = storage.load_default_rules()
+        by_id = {r["id"]: r for r in tpl_rules}
+
+        # 1. Redundant currency & uncut gem rules removed; Breach section separated; Breach jewelry kept in 全局装备
+        for removed_id in (
+            "rule_0029",
+            "rule_0030",
+            "rule_0122",
+            "rule_0123",
+            "rule_0127",
+            "rule_0133",
+            "rule_0139",
+            "rule_0140",
+            "rule_0141",
+            "rule_0142",
+            "rule_0143",
+            "rule_0144",
+        ):
+            self.assertNotIn(removed_id, by_id)
+            self.assertNotIn(removed_id, BUILTIN_RULE_NOTES)
+        self.assertEqual(by_id["rule_0134"]["section"], "全局配置")
+        self.assertEqual(by_id["rule_0134"]["title"], "其它孕育赠礼")
+        self.assertEqual(by_id["rule_0202"]["section"], "特定基底")
+        self.assertEqual(by_id["rule_0202"]["title"], "裂隙装备")
+        self.assertEqual(by_id["rule_0230"]["title"], "未知新物品提醒")
+        self.assertEqual(KNOWN_ITEM_SOUNDS.get("Thaumaturgic Flux (Level 18)"), "秘术溶剂.mp3")
+        self.assertEqual(KNOWN_ITEM_SOUNDS.get("Thaumaturgic Flux (Level 20)"), "秘术溶剂.mp3")
+        for kept_gem_id in ("rule_0145", "rule_0146", "rule_0147"):
+            self.assertIn(kept_gem_id, by_id)
+            self.assertEqual(by_id[kept_gem_id]["section"], "技能宝石")
+        self.assertEqual(KNOWN_ITEM_SOUNDS.get("Uncut Skill Gem (Level 20)"), "超级技能宝石.mp3")
+        self.assertEqual(KNOWN_ITEM_SOUNDS.get("Uncut Spirit Gem (Level 20)"), "超级精魂宝石.mp3")
+        self.assertEqual(KNOWN_ITEM_SOUNDS.get("Uncut Skill Gem (Level 19)"), "技能宝石.mp3")
+        self.assertEqual(KNOWN_ITEM_SOUNDS.get("Uncut Spirit Gem (Level 18)"), "精魂宝石.mp3")
+        self.assertEqual(KNOWN_ITEM_SOUNDS.get("Uncut Support Gem (Level 5)"), "辅助宝石.mp3")
+
+        # 2. High-tier Verisium items & Wombgift sound mappings exist in Market cache / KNOWN_ITEM_SOUNDS
+        pc = storage.load_price_cache() or {}
+        pc_by_en = {str(it.get("engname") or ""): it for it in (pc.get("items") or [])}
+        for en, zh in (
+            ("Mutated Verisium", "突变维金"),
+            ("Corrupted Verisium", "腐化维金"),
+            ("Founders Verisium", "先驱维金"),
+        ):
+            self.assertIn(en, pc_by_en)
+            self.assertEqual(pc_by_en[en]["item_name"], zh)
+            self.assertEqual(pc_by_en[en]["category"], "先祖秘藏")
+        self.assertEqual(KNOWN_ITEM_SOUNDS.get("Exceptional Verisium"), "卓越维金.mp3")
+        for wg in (
+            "Lavish Wombgift",
+            "Ornate Wombgift",
+            "Banded Wombgift",
+            "Signet Wombgift",
+            "Revelatory Wombgift",
+        ):
+            self.assertEqual(KNOWN_ITEM_SOUNDS.get(wg), "孕育赠礼.mp3")
+
+        # 3. Built-in rule notes contain zero positional phrases ("上方/上一条/上面/位于最底部")
+        banned_phrases = ("上方", "上一条", "上面", "位于最底部")
+        self.assertEqual(set(BUILTIN_RULE_NOTES.keys()), set(by_id.keys()))
+        for rid, note in BUILTIN_RULE_NOTES.items():
+            for phrase in banned_phrases:
+                self.assertNotIn(phrase, note, f"Rule {rid} note still contains positional phrase '{phrase}': {note}")
+            self.assertEqual(by_id[rid].get("note"), note)
+
+        # 4. v27 -> v28 migration prunes untouched redundant rules, moves rule_0134, refreshes stale notes,
+        #    and preserves user-customized rules/notes
+        with tempfile.TemporaryDirectory() as td:
+            tmp_root = pathlib.Path(td)
+            shutil.copytree(PROJECT_ROOT / "data", tmp_root / "data")
+            st = KaKaStorage(tmp_root)
+            cfg_v27 = st.build_default_config()
+            cfg_v27["version"] = 27
+            cfg_v27["rules"].insert(
+                0,
+                {
+                    "id": "rule_0029",
+                    "order": 0,
+                    "section": "全局通货",
+                    "title": "知识卷轴(等级25)",
+                    "base_types": ["Scroll of Wisdom"],
+                    "stage_actions": {"campaign": "Show", "endgame": "Hide"},
+                },
+            )
+            cfg_v27["rules"].insert(
+                1,
+                {
+                    "id": "rule_0127",
+                    "order": 1,
+                    "section": "先祖秘藏",
+                    "title": "卓越维金(自定义保留)",
+                    "condition_rows": [{"logic": "AND", "type": "BaseType", "values": ["Exceptional Verisium"]}],
+                    "stage_actions": {"campaign": "Show"},
+                },
+            )
+            r134 = next(r for r in cfg_v27["rules"] if r["id"] == "rule_0134")
+            r134["section"] = "先祖秘藏"
+            r134["note"] = "除了上方 5 种孕育赠礼外其余隐藏"
+            r165 = next(r for r in cfg_v27["rules"] if r["id"] == "rule_0165")
+            r165["note"] = "未在上方石板白名单中的其余石板默认隐藏；若你从上一条删掉..."
+            r053 = next(r for r in cfg_v27["rules"] if r["id"] == "rule_0053")
+            r053["note"] = "我的自定义双瓦备注"
+            st.save_config(cfg_v27)
+
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 48)
+            mig_by_id = {r["id"]: r for r in mig["rules"]}
+            self.assertNotIn("rule_0029", mig_by_id)
+            self.assertIn("rule_0127", mig_by_id)  # user-customized preserved
+            self.assertEqual(mig_by_id["rule_0134"]["section"], "全局配置")
+            self.assertEqual(mig_by_id["rule_0134"]["note"], BUILTIN_RULE_NOTES["rule_0134"])
+            self.assertEqual(mig_by_id["rule_0165"]["note"], BUILTIN_RULE_NOTES["rule_0165"])
+            self.assertEqual(mig_by_id["rule_0053"]["note"], "我的自定义双瓦备注")
+
+        # 5. Frontend Rule Category Management, Custom Rule Tag & Reset-All custom toggle hooks exist
+        idx_html = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        app_js = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        for dom_id in (
+            'id="btnManageRuleSections"',
+            'id="ruleSectionsModal"',
+            'id="bulkRuleSection"',
+            'id="btnBulkRuleSection"',
+            'id="newRuleSectionInput"',
+            'id="ruleSectionsList"',
+            'id="confirmModalOptWrap"',
+            'id="confirmModalOptChk"',
+        ):
+            self.assertIn(dom_id, idx_html)
+        for token in (
+            "getOrderedRuleSections",
+            "relocateRuleToSection",
+            "moveRuleSectionBlock",
+            "renameRuleSection",
+            "mergeOrDeleteRuleSection",
+            "openRuleSectionsModal",
+            'data-unified-section="1"',
+            'data-unified-section-new="1"',
+            "isCustomRule",
+            "tag-custom-rule",
+            "delete_custom_rules",
+        ):
+            self.assertIn(token, app_js)
+
+        # 6. reset_to_defaults supports keeping vs deleting custom rules
+        from core.service import KaKaFilterService
+
+        with tempfile.TemporaryDirectory() as td:
+            svc_root = pathlib.Path(td)
+            shutil.copytree(PROJECT_ROOT / "data", svc_root / "data")
+            shutil.copytree(PROJECT_ROOT / "assets", svc_root / "assets")
+            svc = KaKaFilterService(svc_root)
+            cfg = svc.storage.load_config()
+            cfg["custom_rule_sections"] = ["空自定义分类"]
+            cfg["rules"].insert(
+                0,
+                {
+                    "id": "rule_custom_keep_me",
+                    "is_custom": True,
+                    "order": 0,
+                    "section": "我的专属底材",
+                    "title": "自用底材测试",
+                    "action": "Show",
+                    "price_mode": "stage_default",
+                    "stage_actions": {"campaign": "Show"},
+                    "base_types": ["Heavy Belt"],
+                },
+            )
+            svc.storage.save_config(cfg)
+
+            kept = svc.reset_to_defaults(delete_custom_rules=False)
+            kept_ids = [r["id"] for r in kept["rules"]]
+            self.assertIn("rule_custom_keep_me", kept_ids)
+            self.assertEqual(len(kept["rules"]), 101)
+            self.assertIn("空自定义分类", kept.get("custom_rule_sections") or [])
+            kept_rule = next(r for r in kept["rules"] if r["id"] == "rule_custom_keep_me")
+            self.assertIn("mf", kept_rule["stage_actions"])
+
+            wiped = svc.reset_to_defaults(delete_custom_rules=True)
+            wiped_ids = [r["id"] for r in wiped["rules"]]
+            self.assertNotIn("rule_custom_keep_me", wiped_ids)
+            self.assertEqual(len(wiped["rules"]), 100)
+
+        # 7. Scheme B safety guard on rule_0230 ("未知新物品提醒"):
+        #    (a) Default price_mode is fixed_show (all stages locked ON in UI)
+        #    (b) Always emitted last even if moved to index 0 in config.rules
+        #    (c) Never emits a bare Hide block even if forced to stage_default/Hide or fixed_hide
+        cfg_b = storage.build_default_config()
+        r230 = next(r for r in cfg_b["rules"] if r["id"] == "rule_0230")
+        self.assertEqual(r230["price_mode"], "fixed_show")
+        self.assertIn("isPinnedLastRule", app_js)
+        cfg_b["rules"].remove(r230)
+        cfg_b["rules"].insert(0, r230)
+        mf_st = next(s for s in cfg_b["stages"] if s["id"] == "mf")
+        txt_on, _ = build_stage_filter_text(mf_st, cfg_b, pc)
+        self.assertIn("Show # 未知新物品提醒", txt_on)
+        self.assertGreater(txt_on.index("Show # 未知新物品提醒"), txt_on.index("Show # 活动通货"))
+
+        r230["price_mode"] = "stage_default"
+        r230["stage_actions"]["mf"] = "Hide"
+        txt_off, _ = build_stage_filter_text(mf_st, cfg_b, pc)
+        self.assertNotIn("Show # 未知新物品提醒", txt_off)
+        self.assertNotIn("Hide # 未知新物品提醒", txt_off)
+        self.assertIn("[已关闭] 未知新物品提醒", txt_off)
+
+        r230["price_mode"] = "fixed_hide"
+        txt_fh, _ = build_stage_filter_text(mf_st, cfg_b, pc)
+        self.assertNotIn("Hide # 未知新物品提醒", txt_fh)
+        self.assertNotIn("Hide # [固定规则] 未知新物品提醒", txt_fh)
+        self.assertIn("[已关闭] 未知新物品提醒", txt_fh)
+
+    def test_v31_restructured_gear_sections_and_socket_salvage(self) -> None:
+        import shutil
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        rules = cfg["rules"]
+        sections_in_order = []
+        for r in rules:
+            s = r["section"]
+            if not sections_in_order or sections_in_order[-1] != s:
+                sections_in_order.append(s)
+
+        # 1. All 7 new gear sections exist in exact top-to-bottom priority order (zero legacy 全局装备)
+        self.assertNotIn("全局装备", sections_in_order)
+        expected_gear_order = ["特定基底", "卓越装备", "已鉴定词缀", "白装底材", "魔法装备", "稀有装备", "开荒装备"]
+        gear_positions = [sections_in_order.index(s) for s in expected_gear_order]
+        self.assertEqual(gear_positions, sorted(gear_positions))
+
+        by_id = {r["id"]: r for r in rules}
+        # 2. Retired hot-gear catch-all rules removed; all 10 T1/T2 rare archetype rules + socket salvage exist
+        for retired in ("rule_0188", "rule_0189", "rule_0190", "rule_0207", "rule_0208", "rule_0216"):
+            self.assertNotIn(retired, by_id)
+        for rid in ("rule_0301", "rule_0302", "rule_0303", "rule_0311", "rule_0312", "rule_0313", "rule_0314",
+                    "rule_0315", "rule_0316", "rule_0317", "rule_0318", "rule_0319", "rule_0320", "rule_0321"):
+            self.assertIn(rid, by_id)
+
+        # 3. Socketed salvage rule (带孔装备) Shows in Campaign/Endgame and Hides in Late+, positioned AFTER 品质装备
+        sock_r = by_id["rule_0321"]
+        self.assertEqual(sock_r["section"], "开荒装备")
+        self.assertIn("Sockets >= 1", sock_r["extra_conditions"])
+        self.assertEqual(sock_r["stage_actions"]["campaign"], "Show")
+        self.assertEqual(sock_r["stage_actions"]["endgame"], "Show")
+        self.assertEqual(sock_r["stage_actions"]["late"], "Hide")
+
+        camp_st = next(s for s in cfg["stages"] if s["id"] == "campaign")
+        txt_camp, _ = build_stage_filter_text(camp_st, cfg, None)
+        self.assertLess(txt_camp.index("Show # 品质装备(普通·换品质材料)"), txt_camp.index("Show # 带孔装备(拆巧匠石碎片)"))
+        self.assertLess(txt_camp.index("Show # 军用武器 · 优秀底材"), txt_camp.index("Show # 军用武器 · 其余底材"))
+
+        # 4. v30 -> v31 migration upgrades legacy 全局装备/开荒装备 while preserving user custom rules
+        with tempfile.TemporaryDirectory() as td:
+            tmp_root = pathlib.Path(td)
+            shutil.copytree(PROJECT_ROOT / "data", tmp_root / "data")
+            st = KaKaStorage(tmp_root)
+            cfg_v30 = st.build_default_config()
+            cfg_v30["version"] = 30
+            # Simulate legacy 全局装备 rule + a user custom rule inside 全局装备
+            cfg_v30["rules"] = [r for r in cfg_v30["rules"] if r["section"] not in expected_gear_order]
+            cfg_v30["rules"].insert(
+                -1,
+                {
+                    "id": "rule_0188",
+                    "section": "全局装备",
+                    "title": "热门装备(普通)",
+                    "base_types": ["Gemini Bow"],
+                    "stage_actions": {"campaign": "Show"},
+                },
+            )
+            cfg_v30["rules"].insert(
+                -1,
+                {
+                    "id": "rule_custom_my_bow",
+                    "is_custom": True,
+                    "section": "全局装备",
+                    "title": "我自建的弓规则",
+                    "base_types": ["Gemini Bow"],
+                    "stage_actions": {"campaign": "Show"},
+                },
+            )
+            st.save_config(cfg_v30)
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 48)
+            mig_ids = {r["id"] for r in mig["rules"]}
+            self.assertNotIn("rule_0188", mig_ids)
+            self.assertIn("rule_custom_my_bow", mig_ids)
+            self.assertIn("rule_0311", mig_ids)
+            self.assertIn("rule_0321", mig_ids)
+
+    def test_v32_unique_equipment_tab_pricing_and_priority(self) -> None:
+        """v32: Dedicated Unique Equipment tab, multi-base pricing aggregation, unified cutoffs & priority."""
+        from core.uniques import (
+            aggregate_unique_base_items,
+            parse_ninja_unique_overview,
+            parse_poe2scout_unique_items,
+        )
+
+        # 1. Parser & multi-unique shared-BaseType max-price aggregation
+        ninja_payload = {
+            "lines": [
+                {"name": "Headhunter", "baseType": "Heavy Belt", "divineValue": 45.0, "icon": "https://img/hh.png"},
+                {"name": "Meginord's Girdle", "baseType": "Heavy Belt", "exaltedValue": 2.0, "icon": "https://img/meg.png"},
+                {"name": "Cheap Armour", "baseType": "Leather Vest", "exaltedValue": 0.4},
+                {"name": "Corrupted Inflated", "baseType": "Leather Vest", "divineValue": 99.0, "corrupted": True},
+            ]
+        }
+        quotes = parse_ninja_unique_overview(ninja_payload, "饰品", cn_divine_rate=700.0, cn_chaos_rate=50.0)
+        self.assertEqual(len(quotes), 3)  # corrupted=True filtered out
+
+        scout_quotes = parse_poe2scout_unique_items(
+            {
+                "Items": [
+                    {"Name": "Astramentis", "Type": "Stellar Amulet", "CurrentPrice": 34663.0},
+                    {"Name": "INCOMPLETE", "Type": "Dull Hatchet", "CurrentPrice": 9999.0},
+                ]
+            },
+            "饰品",
+            cn_divine_rate=700.0,
+            cn_chaos_rate=50.0,
+            scout_divine_rate=346.63,
+        )
+        self.assertEqual(len(scout_quotes), 1)
+        self.assertAlmostEqual(scout_quotes[0]["price_d"], 100.0, places=1)
+        self.assertAlmostEqual(scout_quotes[0]["price_e"], 70000.0, places=0)
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        base_cat = storage.load_base_items_catalog()
+        agg = aggregate_unique_base_items(
+            base_cat,
+            quotes + scout_quotes,
+            cn_divine_rate=700.0,
+            cn_chaos_rate=50.0,
+        )
+        self.assertGreater(len(agg), 440)
+        # No Tablet uniques should leak into Unique Equipment tab
+        self.assertFalse(any(str(x.get("cls") or "").lower() == "tablet" for x in agg))
+
+        by_base = {x["base_en"]: x for x in agg}
+        hb = by_base["Heavy Belt"]
+        self.assertAlmostEqual(hb["price_d"], 45.0)  # priced by Headhunter, not Meginord's
+        self.assertEqual(hb["top_unique_en"], "Headhunter")
+        self.assertGreaterEqual(hb["unique_count"], 2)
+
+        lv = by_base["Leather Vest"]
+        self.assertAlmostEqual(lv["price_e"], 0.4)
+
+        # 2. Priority & Unified Cutoff + Per-Row Overrides in filter_builder
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+        self.assertEqual(len(cfg["rules"]), 100)
+        rule_ids = {r["id"] for r in cfg["rules"]}
+        for retired in ("rule_0056", "rule_0058", "rule_0060", "rule_0061", "rule_0062", "rule_0063", "rule_0064", "rule_0065", "rule_0070", "rule_0172", "rule_0180"):
+            self.assertNotIn(retired, rule_ids)
+        for kept_special in ("rule_0053", "rule_0054", "rule_0055", "rule_0057", "rule_0059"):
+            self.assertIn(kept_special, rule_ids)
+
+        snap = {
+            "fetched_at_iso": "2027-01-02 15:00:00",
+            "divine_to_exalted": 700.0,
+            "chaos_to_exalted": 50.0,
+            "items": [],
+            "unique_items": [hb, lv, by_base["Stellar Amulet"], by_base["Silk Robe"]],
+        }
+        mf_stage = next(s for s in cfg["stages"] if s["id"] == "mf")  # cutoff 5E
+        txt_mf, st_mf = build_stage_filter_text(mf_stage, cfg, snap, sound_prefix="卡卡音效")
+        # Special Unique rules MUST appear BEFORE Dynamic Unique blocks!
+        self.assertLess(txt_mf.index("Show # 双瓦传奇"), txt_mf.index("传奇装备动态分级"))
+        self.assertLess(txt_mf.index("Show # 两孔传奇"), txt_mf.index("传奇装备动态分级"))
+        # Headhunter (45D) & Astramentis (80D) & Limited Silk Robe Shown; Leather Vest (0.4E < 5E) Hidden!
+        self.assertEqual(st_mf["uniques_shown"], 3)
+        self.assertEqual(st_mf["uniques_hidden"], 1)
+        u_blocks = txt_mf.split("传奇装备动态分级", 1)[1].split("# -------------------------- 咒符", 1)[0].split("\n\n")
+        hb_blk = next(b for b in u_blocks if '"Heavy Belt"' in b)
+        self.assertTrue(hb_blk.startswith("Show # [暗金:"))
+        self.assertIn("Rarity == Unique", hb_blk)
+        self.assertIn('CustomAlertSound "卡卡音效/超级传奇.mp3"', hb_blk)
+        lv_blk = next(b for b in u_blocks if '"Leather Vest"' in b)
+        self.assertTrue(lv_blk.startswith("Hide # [暗金隐藏]"))
+        self.assertIn("Rarity == Unique", lv_blk)
+
+        # 3. Per-Unique stage lock + floor tier + custom sound + custom minimap override
+        cfg["unique_overrides"]["Leather Vest"] = {
+            "mode": "stage_select",
+            "stages": {"campaign": True, "endgame": True, "late": True, "speed": True, "mf": True},
+            "min_tier_id": "tier_d10",
+            "sound_mode": "custom",
+            "sound_file": "神圣石.mp3",
+            "sound_volume": 300,
+            "minimap_override": True,
+            "minimap_size": "0",
+            "minimap_color": "Pink",
+            "minimap_shape": "Diamond",
+        }
+        txt_mf2, _ = build_stage_filter_text(mf_stage, cfg, snap, sound_prefix="卡卡音效")
+        u_blocks2 = txt_mf2.split("传奇装备动态分级", 1)[1].split("# -------------------------- 咒符", 1)[0].split("\n\n")
+        lv_blk2 = next(b for b in u_blocks2 if '"Leather Vest"' in b)
+        self.assertTrue(lv_blk2.startswith("Show # [暗金:"))
+        self.assertIn('CustomAlertSound "卡卡音效/神圣石.mp3"', lv_blk2)
+        self.assertIn("MinimapIcon 0 Pink Diamond", lv_blk2)
+
+        # Strict Pure-Price stage ignores Leather Vest manual stage lock (0.4E < 1C=50E -> Hide)
+        po_stage = next(s for s in cfg["stages"] if s["id"] == "price_only")
+        txt_po, _ = build_stage_filter_text(po_stage, cfg, snap, sound_prefix="卡卡音效")
+        u_blocks_po = txt_po.split("传奇装备动态分级", 1)[1].split("# -------------------------- 咒符", 1)[0].split("\n\n")
+        lv_blk_po = next(b for b in u_blocks_po if '"Leather Vest"' in b)
+        self.assertTrue(lv_blk_po.startswith("Hide # [暗金纯价格隐藏]"))
+
+        # 4. v31 -> v32 non-destructive migration prunes untouched static unique rules & initializes unique_overrides
+        import shutil
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp_root = pathlib.Path(td)
+            shutil.copytree(PROJECT_ROOT / "data", tmp_root / "data")
+            st = KaKaStorage(tmp_root)
+            cfg_v31 = st.build_default_config()
+            cfg_v31["version"] = 31
+            cfg_v31.pop("unique_overrides", None)
+            cfg_v31["rules"].insert(
+                7,
+                {"id": "rule_0061", "section": "高价传奇", "title": "超级传奇", "base_types": ["Heavy Belt"]},
+            )
+            st.save_config(cfg_v31)
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 48)
+            self.assertIsInstance(mig.get("unique_overrides"), dict)
+            self.assertNotIn("rule_0061", {r["id"] for r in mig["rules"]})
+
+        # 5. Frontend HTML / JS / i18n hooks present
+        html = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        app_js = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('data-subview="uniques"', html)
+        self.assertIn('id="uniquesTableBody"', html)
+        self.assertIn("renderUniquesTable", app_js)
+        self.assertIn("unique_overrides", app_js)
+
+    def test_v33_mod_translations_section_consolidation_and_color_families(self) -> None:
+        """v33: Chinese HasExplicitMod catalog, orphan section consolidation, and cohesive section palettes."""
+        import re
+        from core.mod_names import get_explicit_mod_catalog_payload
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+        rules = cfg["rules"]
+        by_id = {r["id"]: r for r in rules}
+
+        # 1. Every HasExplicitMod name across all built-in rules has a Chinese translation + effect description
+        mod_catalog = get_explicit_mod_catalog_payload()
+        mod_map = {m["en"].lower(): m for m in mod_catalog}
+        used_mods = set()
+        for r in rules:
+            for c in r.get("extra_conditions") or []:
+                if "HasExplicitMod" in c:
+                    used_mods.update(re.findall(r'"([^"]+)"', c))
+        self.assertGreaterEqual(len(used_mods), 80)
+        missing = [m for m in sorted(used_mods) if m.lower() not in mod_map]
+        self.assertEqual(missing, [], f"Untranslated HasExplicitMod entries: {missing}")
+
+        # 2. Zero 1-rule orphan sections: 全局通货 / 先祖秘藏 / 裂隙 consolidated cleanly into 全局配置
+        sec_counts: dict[str, int] = {}
+        for r in rules:
+            sec_counts[r["section"]] = sec_counts.get(r["section"], 0) + 1
+        for retired_sec in ("全局通货", "先祖秘藏", "裂隙"):
+            self.assertNotIn(retired_sec, sec_counts)
+        self.assertTrue(all(cnt >= 3 for cnt in sec_counts.values()), f"Unexpected tiny sections: {sec_counts}")
+        for rid in ("rule_0016", "rule_0128", "rule_0134"):
+            self.assertEqual(by_id[rid]["section"], "全局配置")
+
+        # 3. 特定基底 upgraded to cosmic purple/indigo distinct styles (no dull khaki 48 44 34)
+        for rid in ("rule_0202", "rule_0203", "rule_0204"):
+            self.assertNotEqual(by_id[rid]["background_color"], "48 44 34 244")
+        self.assertEqual(by_id["rule_0202"]["play_effect"], "Purple")
+        self.assertEqual(by_id["rule_0203"]["play_effect"], "Cyan")
+        self.assertNotEqual(by_id["rule_0202"]["background_color"], by_id["rule_0203"]["background_color"])
+
+        # 4. 卓越装备 (including 双瓦装备 rule_0215) unified in Neon Plum-Magenta Pink family with distinct sub-tiers
+        exc_rules = [r for r in rules if r["section"] == "卓越装备"]
+        self.assertEqual(len(exc_rules), 6)
+        self.assertTrue(all(r["minimap_color"] == "Pink" for r in exc_rules))
+        self.assertTrue(all(r["play_effect"].startswith("Pink") for r in exc_rules))
+        self.assertEqual(len({r["background_color"] for r in exc_rules}), 6)  # similar hue, distinct gradations
+
+        # 5. Service bootstrap exposes explicit_mods_catalog & frontend renders bilingual mod picker
+        from core.service import KaKaFilterService
+
+        svc = KaKaFilterService(PROJECT_ROOT)
+        boot = svc.get_bootstrap_state()
+        self.assertGreaterEqual(len(boot.get("explicit_mods_catalog") or []), 90)
+        app_js = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("data-cb-mod-pick", app_js)
+        self.assertIn("formatExplicitModShort", app_js)
+
+    def test_v34_unique_tiers_always_voice_catchall_and_sidebar_ui(self) -> None:
+        """v34: Independent Unique tiers, always-on Unique voices, Unique catch-all, simplified 高价传奇, and reusable sidebar UI."""
+        from core.models import DEFAULT_UNIQUE_TIERS
+        from core.uniques import pick_unique_default_sound
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+        self.assertEqual(len(cfg["unique_tiers"]), 4)
+        self.assertEqual([t["id"] for t in cfg["unique_tiers"]], [t["id"] for t in DEFAULT_UNIQUE_TIERS])
+
+        # 1. Simplified 高价传奇 has 5 special rules only (双瓦/瓦尔/卡兰德之触/三孔/两孔)
+        high_u_rules = [r for r in cfg["rules"] if r["section"] == "高价传奇"]
+        self.assertEqual(len(high_u_rules), 5)
+        r57 = next(r for r in high_u_rules if r["id"] == "rule_0057")
+        self.assertEqual(r57["title"], "三孔及以上传奇")
+        self.assertEqual(r57.get("classes") or [], [])
+        self.assertIn("Sockets >= 3", r57.get("extra_conditions") or [])
+
+        # 2. EVERY Unique tier — including low-value <1C (utier_low) — plays a non-empty Unique voice!
+        utier_low = next(t for t in cfg["unique_tiers"] if t["id"] == "utier_low")
+        sf_gear, vol_gear = pick_unique_default_sound({"group": "护甲", "cls": "Body Armours"}, utier_low, 4)
+        self.assertEqual(sf_gear, "传奇装备.mp3")
+        self.assertGreater(vol_gear, 0)
+        sf_jewel, _ = pick_unique_default_sound({"group": "珠宝", "cls": "Jewels"}, utier_low, 4)
+        self.assertEqual(sf_jewel, "传奇珠宝.mp3")
+        sf_flask, _ = pick_unique_default_sound({"group": "药剂与咒符", "cls": "Life Flasks"}, utier_low, 4)
+        self.assertEqual(sf_flask, "传奇药剂.mp3")
+
+        # 3. Generated filter uses unique_tiers (NOT price_tiers) & includes non-tablet Unique catch-all
+        camp_st = next(s for s in cfg["stages"] if s["id"] == "campaign")
+        snap = {
+            "fetched_at_iso": "2027-01-02 16:00:00",
+            "divine_to_exalted": 700.0,
+            "chaos_to_exalted": 50.0,
+            "items": [],
+            "unique_items": [
+                {
+                    "base_en": "Leather Vest",
+                    "base_zh": "皮革背心",
+                    "cls": "Body Armours",
+                    "group": "护甲",
+                    "price_e": 0.5,
+                    "price_c": 0.01,
+                    "price_d": 0.0007,
+                    "top_unique_zh": "低价皮甲",
+                    "top_unique_en": "Cheap Vest",
+                    "fallback_tier_id": "utier_low",
+                    "default_stages": {"campaign": True},
+                }
+            ],
+        }
+        txt_camp, _ = build_stage_filter_text(camp_st, cfg, snap, sound_prefix="卡卡音效")
+        self.assertIn("[暗金:普通传奇 (<1C)]", txt_camp)
+        lv_blk = next(b for b in txt_camp.split("\n\n") if '"Leather Vest"' in b and "Rarity == Unique" in b)
+        self.assertIn('CustomAlertSound "卡卡音效/传奇装备.mp3"', lv_blk)
+        self.assertIn("SetBackgroundColor 22 12 8 232", lv_blk)  # Unique dark copper, NOT Currency slate-blue!
+        self.assertIn("Show # [暗金防漏] 其余未收录传奇装备", txt_camp)
+        catch_blk = next(b for b in txt_camp.split("\n\n") if "[暗金防漏]" in b)
+        self.assertIn("Rarity == Unique", catch_blk)
+        self.assertNotIn('"Tablet"', catch_blk)
+
+        # 4. Frontend architecture: top Colors tab removed, reusable sidebars + Tier Editor modal + corner disclaimers present
+        html = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        app_js = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn('data-tab="colors"', html)
+        self.assertNotIn('id="panel-colors"', html)
+        self.assertIn('id="marketTiersList"', html)
+        self.assertIn('id="uniqueTiersList"', html)
+        self.assertIn('id="tierEditorModal"', html)
+        self.assertEqual(html.count('class="subview-corner-footer"'), 3)
+        self.assertNotIn("uniqueFallbackPriceTag", app_js)
+
+    def test_v35_four_tier_uniques_kalandra_priority_modal_and_clean_notes(self) -> None:
+        """v35: 4-tier Uniques + 进阶传奇.mp3, slot single voices, Kalandra exclusion, reusable Priority modal, zero counts/relative notes."""
+        import re
+        from core.rule_notes import BUILTIN_RULE_NOTES
+        from core.uniques import aggregate_unique_base_items, pick_unique_default_sound
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+
+        # 1. 4 Unique tiers + local TTS 进阶传奇.mp3 present & bound to utier_c1
+        u_tiers = cfg["unique_tiers"]
+        self.assertEqual([t["id"] for t in u_tiers], ["utier_d10", "utier_d1", "utier_c1", "utier_low"])
+        self.assertEqual([t["sound_file"] for t in u_tiers], ["超级传奇.mp3", "高级传奇.mp3", "进阶传奇.mp3", "传奇装备.mp3"])
+        jinjie_mp3 = PROJECT_ROOT / "卡卡音效" / "进阶传奇.mp3"
+        self.assertTrue(jinjie_mp3.is_file() and jinjie_mp3.stat().st_size > 5000)
+
+        # Slot uniques (Jewels / Flasks / Charms / Relics) always use their single slot voice even at utier_d10;
+        # Equipment uniques map cleanly to all 4 value-tiered voices.
+        t_by_id = {t["id"]: t for t in u_tiers}
+        self.assertEqual(pick_unique_default_sound({"group": "护甲", "cls": "Body Armours"}, t_by_id["utier_d10"], 0)[0], "超级传奇.mp3")
+        self.assertEqual(pick_unique_default_sound({"group": "护甲", "cls": "Body Armours"}, t_by_id["utier_d1"], 1)[0], "高级传奇.mp3")
+        self.assertEqual(pick_unique_default_sound({"group": "护甲", "cls": "Body Armours"}, t_by_id["utier_c1"], 2)[0], "进阶传奇.mp3")
+        self.assertEqual(pick_unique_default_sound({"group": "护甲", "cls": "Body Armours"}, t_by_id["utier_low"], 3)[0], "传奇装备.mp3")
+        self.assertEqual(pick_unique_default_sound({"group": "珠宝", "cls": "Jewels"}, t_by_id["utier_d10"], 0)[0], "传奇珠宝.mp3")
+        self.assertEqual(pick_unique_default_sound({"group": "药剂与咒符", "cls": "Life Flasks"}, t_by_id["utier_d10"], 0)[0], "传奇药剂.mp3")
+        self.assertEqual(pick_unique_default_sound({"group": "药剂与咒符", "cls": "Charms"}, t_by_id["utier_d10"], 0)[0], "传奇咒符.mp3")
+        self.assertEqual(pick_unique_default_sound({"group": "圣物", "cls": "Relics"}, t_by_id["utier_d10"], 0)[0], "传奇遗物.mp3")
+
+        # 2. Kalandra's Touch stays in 高价传奇 (rule_0055, Mirrored True) AND appears live-priced in Ring row
+        r55 = next(r for r in cfg["rules"] if r["id"] == "rule_0055")
+        self.assertEqual(r55["section"], "高价传奇")
+        self.assertIn("Mirrored True", r55.get("extra_conditions") or [])
+        base_cat = storage.load_base_items_catalog()
+        agg = aggregate_unique_base_items(
+            base_cat,
+            live_quotes=[
+                {"u_en": "Kalandra's Touch", "base_en": "Ring", "price_e": 48000.0, "price_c": 960.0, "price_d": 68.5, "source": "poe2scout"},
+                {"u_en": "Safrin's Resolve", "base_en": "Ring", "price_e": 12500.0, "price_c": 250.0, "price_d": 17.85, "source": "poe2scout"},
+            ],
+            cn_divine_rate=700.0,
+            cn_chaos_rate=50.0,
+        )
+        ring_row = next(x for x in agg if x["base_en"] == "Ring")
+        self.assertEqual(ring_row["top_unique_en"], "Kalandra's Touch")
+        self.assertIn("Kalandra's Touch", [u["u_en"] for u in ring_row["uniques"]])
+
+        # 3. Reusable Filter Priority buttons on Market / Uniques / Rules / Tablets + #priorityModal
+        html = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        app_js = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        for ctx in ("market", "uniques", "rules", "tablets"):
+            self.assertIn(f'data-priority-ctx="{ctx}"', html)
+            self.assertIn(f'data-priority-tab="{ctx}"', html)
+        self.assertIn('id="priorityModal"', html)
+        self.assertIn("renderPriorityModal", app_js)
+        self.assertNotIn("customCatalogCountBadge", app_js)
+
+        # 4. ZERO base/unique counts and ZERO cross-rule/relative phrasing in BUILTIN_RULE_NOTES & i18n.js
+        forbidden_re = re.compile(
+            r"上方|上一条|上面|上几条|下面|位于最底部|优先于|独立保显|优先保留|优先处理|接管隐藏|交给|"
+            r"等\s*\d+\s*[种类件个]|共\s*\d+\s*[种类件个]|这\s*\d+\s*[种类件个]|全\s*\d+\s*[种类件个]|"
+            r"除「.*」外"
+        )
+        for rid, note in BUILTIN_RULE_NOTES.items():
+            self.assertIsNone(forbidden_re.search(note), f"Rule {rid} has forbidden wording: {note}")
+        i18n_js = (PROJECT_ROOT / "web" / "i18n.js").read_text(encoding="utf-8")
+        self.assertIsNone(
+            re.search(r"(?:2900|2,900|2800|500\+|729|749|3572|921)\s*(?:底材|传奇|装备|项|items|base items|uniques)", i18n_js)
+        )
+
+    def test_v37_audit_hardening_and_perfect_rune_release(self) -> None:
+        """v37: Exact Ring/Gold/Jewel matching, narrow Gem class, complete weapon/shield classes, Rarity<=Rare guards, and live Perfect Runes."""
+        from core.models import DEFAULT_MARKET_STAGE_OVERRIDES
+        from core.uniques import NON_TABLET_UNIQUE_CLASSES
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+        by_id = {r["id"]: r for r in cfg["rules"]}
+
+        # 1. Exact BaseType on Kalandra's Touch, regular Jewels, and Gold
+        for rid in ("rule_0055", "rule_0177", "rule_0178", "rule_0179", "rule_0227", "rule_0228"):
+            self.assertTrue(by_id[rid].get("base_type_exact"), f"{rid} must have base_type_exact=True")
+
+        # 2. rule_0147 narrows from "Gem" to ["Skill Gem", "Support Gem"] so future Uncut Gems never get hidden
+        self.assertEqual(by_id["rule_0147"]["classes"], ["Skill Gem", "Support Gem"])
+
+        # 3. Missing weapon & shield classes filled cleanly
+        for rid in ("rule_0059", "rule_0184", "rule_0185"):
+            self.assertIn("One Hand Axes", by_id[rid]["classes"])
+            self.assertIn("Flails", by_id[rid]["classes"])
+        for rid in ("rule_0182", "rule_0183"):
+            self.assertIn("Two Hand Axes", by_id[rid]["classes"])
+        for rid in ("rule_0181", "rule_0218", "rule_0220", "rule_0224", "rule_0321"):
+            for cls_name in ("One Hand Axes", "Two Hand Axes", "Flails"):
+                self.assertIn(cls_name, by_id[rid]["classes"])
+        self.assertIn("Crest Shields", NON_TABLET_UNIQUE_CLASSES)
+        self.assertIn("Tower Shields", NON_TABLET_UNIQUE_CLASSES)
+
+        # 4. Non-Unique guard (Rarity <= Rare / Rarity <= Magic) on all 17 Charm/Flask/Relic/Jewel/Exceptional rules
+        for rid in (
+            "rule_0066", "rule_0067", "rule_0068", "rule_0069", "rule_0071",
+            "rule_0173", "rule_0174", "rule_0175", "rule_0176", "rule_0177", "rule_0178", "rule_0179",
+            "rule_0181", "rule_0182", "rule_0183", "rule_0184", "rule_0185",
+        ):
+            expected_guard = "Rarity <= Magic" if rid == "rule_0071" else "Rarity <= Rare"
+            self.assertIn(expected_guard, by_id[rid].get("extra_conditions") or [])
+            for sk, sv in (by_id[rid].get("stage_conditions") or {}).items():
+                self.assertIn(expected_guard, sv, f"{rid} stage {sk} missing {expected_guard}")
+
+        # 5. Perfect Runes released from static overrides -> live price cutoff shows Perfect Rebirth Rune (88E) in MF!
+        self.assertNotIn("Perfect Rebirth Rune", DEFAULT_MARKET_STAGE_OVERRIDES)
+        self.assertNotIn("Perfect Vision Rune", DEFAULT_MARKET_STAGE_OVERRIDES)
+        self.assertNotIn("Perfect Rebirth Rune", cfg.get("item_overrides") or {})
+        mf_stage = next(s for s in cfg["stages"] if s["id"] == "mf")
+        snap = {
+            "fetched_at_iso": "2027-01-02 17:35:00",
+            "divine_to_exalted": 700.0,
+            "chaos_to_exalted": 50.0,
+            "items": [
+                {
+                    "engname": "Perfect Rebirth Rune",
+                    "item_name": "完美重生符文",
+                    "category": "符文",
+                    "price_e": 88.0,
+                    "price_c": 1.76,
+                    "price_d": 0.1257,
+                }
+            ],
+            "unique_items": [],
+        }
+        txt_mf, _ = build_stage_filter_text(mf_stage, cfg, snap, sound_prefix="卡卡音效")
+        pr_blk = next(b for b in txt_mf.split("\n\n") if '"Perfect Rebirth Rune"' in b)
+        self.assertTrue(pr_blk.startswith("Show # [物价:"), f"Expected Show via live tier, got:\n{pr_blk}")
+        kt_blk = next(b for b in txt_mf.split("\n\n") if "Show # 卡兰德之触" in b)
+        self.assertIn('BaseType == "Ring"', kt_blk)
+
+        # 6. Runemastered/Runeforged duplicates excluded & Belts separated into dedicated "腰带" group
+        from core.uniques import UNIQUE_GROUP_ORDER, aggregate_unique_base_items
+
+        self.assertIn("腰带", UNIQUE_GROUP_ORDER)
+        base_cat = storage.load_base_items_catalog()
+        agg_clean = aggregate_unique_base_items(base_cat)
+        self.assertFalse(
+            any(x["base_en"].lower().startswith(("runemastered ", "runeforged ")) for x in agg_clean),
+            "Runemastered/Runeforged anvil variants should be excluded from unique_items",
+        )
+        hb_row = next(x for x in agg_clean if x["base_en"] == "Heavy Belt")
+        self.assertEqual(hb_row["group"], "腰带")
+        sa_row = next(x for x in agg_clean if x["base_en"] == "Stellar Amulet")
+        self.assertEqual(sa_row["group"], "饰品")
+        distinct_u = {u["u_en"] for x in agg_clean for u in x.get("uniques") or [] if u.get("u_en")}
+        self.assertGreaterEqual(len(distinct_u), 510)
+        html_txt = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        app_js_txt = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("poe2scout", html_txt)
+        # 7. UI upgrades: floating dock, red/green service pill, settings gear icon, clickable changelog, distinct unique count
+        self.assertIn('id="floatingActionDock"', html_txt)
+        self.assertIn('id="btnRefreshPricesGlobal"', html_txt)
+        self.assertNotIn('id="btnRefreshMarketPrices"', html_txt)
+        self.assertNotIn('id="btnRefreshUniquePrices"', html_txt)
+        self.assertNotIn('class="nav-tabs"', html_txt)
+        self.assertIn('id="btnToggleSettings"', html_txt)
+        self.assertIn('class="service-status-pill is-running"', html_txt)
+        self.assertIn('id="changelogModal"', html_txt)
+        self.assertIn("countDistinctUniques", app_js_txt)
+        self.assertIn("renderChangelogModal", app_js_txt)
+
+    def test_v38_high_ilvl_flask_white_bg_kalandra_delete_copy_idle_and_ui_modules(self) -> None:
+        """v38: High-iLvl gear & flask hardening, white-base white bg, Kalandra in Uniques, delete-then-copy gen, 15m dynamic idle, modular UI lock & vertical dock."""
+        import os
+        from core.filter_builder import generate_all_filters
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+        self.assertEqual(cfg["idle_timeout_minutes"], 30)
+        by_id = {r["id"]: r for r in cfg["rules"]}
+
+        # 1. High-iLvl White crafting bases NEVER fire on low-level items (78+ in campaign/endgame/late, 82+ in speed/mf/price_only)
+        for rid in ("rule_0186", "rule_0187", "rule_0206"):
+            r = by_id[rid]
+            self.assertTrue(r.get("base_type_exact"), f"{rid} must use exact BaseType matching")
+            self.assertIn("ItemLevel >= 78", r.get("extra_conditions") or [])
+            sc = r.get("stage_conditions") or {}
+            self.assertIn("ItemLevel >= 78", sc.get("endgame") or [])
+            self.assertIn("ItemLevel >= 78", sc.get("late") or [])
+            self.assertIn("ItemLevel >= 82", sc.get("speed") or [])
+            self.assertIn("ItemLevel >= 82", sc.get("mf") or [])
+            self.assertIn("ItemLevel >= 82", sc.get("price_only") or [])
+
+        # 2. White-Base styling uses classic translucent transparent dark background (RGB 0 0 0, alpha <= 165) with bright text & zero green
+        for rid in ("rule_0191", "rule_0192", "rule_0186", "rule_0187", "rule_0206", "rule_0205", "rule_0209"):
+            bg_parts = [int(x) for x in str(by_id[rid].get("background_color") or "255 255 255 255").split()]
+            self.assertEqual(bg_parts[:3], [0, 0, 0], f"{rid} background must be translucent dark transparent, got {bg_parts}")
+            self.assertTrue(len(bg_parts) == 4 and 0 <= bg_parts[3] <= 165, f"{rid} alpha must be transparent, got {bg_parts}")
+            tc_parts = [int(x) for x in str(by_id[rid].get("text_color") or "0 0 0").split()[:3]]
+            self.assertGreaterEqual(max(tc_parts), 210, f"{rid} text must stay bright on transparent bg, got {tc_parts}")
+            self.assertNotIn("Green", str(by_id[rid].get("minimap_color") or ""))
+            self.assertNotIn("Green", str(by_id[rid].get("play_effect") or ""))
+
+        # 3. Flask rules hardened: exact BaseType, Corrupted False on 高物等药剂, Rarity <= Magic & Speed/MF Hide on 品质药剂
+        self.assertTrue(by_id["rule_0071"].get("base_type_exact"))
+        self.assertTrue(by_id["rule_0072"].get("base_type_exact"))
+        self.assertIn("Corrupted False", by_id["rule_0072"].get("extra_conditions") or [])
+        for sk in ("speed", "mf", "price_only"):
+            self.assertIn("Corrupted False", (by_id["rule_0072"].get("stage_conditions") or {}).get(sk) or [])
+        self.assertIn("Rarity <= Magic", by_id["rule_0073"].get("extra_conditions") or [])
+        self.assertEqual((by_id["rule_0073"].get("stage_actions") or {}).get("speed"), "Hide")
+        self.assertEqual((by_id["rule_0073"].get("stage_actions") or {}).get("mf"), "Hide")
+
+        # 4. rule_0217 restricted to equipment classes (no flask/charm/waystone leak) + ItemLevel floors on endgame Magic/Rare rules
+        self.assertTrue(len(by_id["rule_0217"].get("classes") or []) >= 25)
+        self.assertNotIn("Flasks", by_id["rule_0217"].get("classes") or [])
+        self.assertIn("ItemLevel >= 80", (by_id["rule_0311"].get("stage_conditions") or {}).get("speed") or [])
+        self.assertIn("ItemLevel >= 81", (by_id["rule_0311"].get("stage_conditions") or {}).get("mf") or [])
+
+        # 5. Delete-then-copy fresh filter generation removes stale .filter files & writes brand-new synced files
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = pathlib.Path(tmp) / "卡卡过滤"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            stale_file = out_dir / "卡卡过滤[99].旧残留.filter"
+            stale_file.write_text("# stale", encoding="utf-8")
+            old_stage_file = out_dir / cfg["stages"][0]["filename"]
+            old_stage_file.write_text("# old content", encoding="utf-8")
+            os.utime(old_stage_file, (1_600_000_000, 1_600_000_000))
+
+            res = generate_all_filters(cfg, None, storage.sound_dir, resolved_output_dir=out_dir, replace_sounds=False)
+            self.assertFalse(stale_file.exists(), "Stale .filter file must be deleted before copying fresh files")
+            self.assertGreaterEqual(res["cleaned_stale_count"], 2)
+            self.assertTrue(old_stage_file.exists())
+            self.assertGreater(old_stage_file.stat().st_mtime, 1_700_000_000)
+            self.assertIn("KaKaFilter::Official", old_stage_file.read_text(encoding="utf-8"))
+
+        # 6. Dynamic configurable idle_timeout_minutes (default 15 min) updates running server live via POST /api/config
+        with tempfile.TemporaryDirectory() as tmp:
+            srv_root = pathlib.Path(tmp)
+            srv = create_server(srv_root, host="127.0.0.1", port=0, idle_timeout_seconds=None, bundle_root=PROJECT_ROOT, auto_shutdown_on_close=False)
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with opener.open(f"{base_url}/api/health", timeout=3) as resp:
+                    h1 = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(h1["idle_timeout_minutes"], 30.0)
+
+                req = urllib.request.Request(
+                    f"{base_url}/api/config",
+                    data=json.dumps({"idle_timeout_minutes": 45}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=3) as resp:
+                    saved = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(saved["config"]["idle_timeout_minutes"], 45)
+                with opener.open(f"{base_url}/api/health", timeout=3) as resp:
+                    h2 = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(h2["idle_timeout_minutes"], 45.0)
+            finally:
+                srv.stop_watchdog_event.set()
+                srv.shutdown()
+                srv.server_close()
+
+        # 7. Modular frontend files (ui_lock.js & ui_components.js), updating lock banner, idle settings, and vertical dock
+        html_txt = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        css_txt = (PROJECT_ROOT / "web" / "styles.css").read_text(encoding="utf-8")
+        lock_js = (PROJECT_ROOT / "web" / "ui_lock.js").read_text(encoding="utf-8")
+        comp_js = (PROJECT_ROOT / "web" / "ui_components.js").read_text(encoding="utf-8")
+        self.assertIn('<script src="/ui_lock.js"></script>', html_txt)
+        self.assertIn('<script src="/ui_components.js"></script>', html_txt)
+        self.assertIn('id="updatingLockBanner"', html_txt)
+        self.assertIn('id="idleTimeoutInput"', html_txt)
+        self.assertIn('data-dock-tip-key="tipUpdatePrices"', html_txt)
+        self.assertIn("flex-direction: column;", css_txt)
+        self.assertIn("KaKaInteractionLock", lock_js)
+        self.assertIn("createVerticalExpandDock", comp_js)
+
+    def test_v39_30m_idle_late_quality_hide_section_resets_and_ui_refinements(self) -> None:
+        """v39: 30m default idle, hide leveling quality gear in Late, per-page reset API, UI cleanups & HasExplicitMod chip expand fix."""
+        from core.service import KaKaFilterService
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+        self.assertEqual(cfg["idle_timeout_minutes"], 30)
+        by_id = {r["id"]: r for r in cfg["rules"]}
+
+        # 1. Leveling quality salvage rules (rule_0220 & rule_0223) Show in Campaign/Endgame, Hide from Late onward
+        for rid in ("rule_0220", "rule_0223"):
+            sa = by_id[rid]["stage_actions"]
+            self.assertEqual(sa["campaign"], "Show")
+            self.assertEqual(sa["endgame"], "Show")
+            self.assertEqual(sa["late"], "Hide")
+            self.assertEqual(sa["speed"], "Hide")
+            self.assertEqual(sa["mf"], "Hide")
+
+        # 2. v38 -> v39 migration updates untouched 15m -> 30m while preserving custom 45m
+        with tempfile.TemporaryDirectory() as tmp:
+            st = KaKaStorage(pathlib.Path(tmp), bundle_root=PROJECT_ROOT)
+            v38_cfg = st.build_default_config()
+            v38_cfg["version"] = 38
+            v38_cfg["idle_timeout_minutes"] = 15
+            st.save_config(v38_cfg)
+            self.assertEqual(st.load_config()["idle_timeout_minutes"], 30)
+
+            v38_custom = st.build_default_config()
+            v38_custom["version"] = 38
+            v38_custom["idle_timeout_minutes"] = 45
+            st.save_config(v38_custom)
+            self.assertEqual(st.load_config()["idle_timeout_minutes"], 45)
+
+        # 3. Per-page reset (/api/reset-section) resets ONLY the targeted section without clobbering others
+        with tempfile.TemporaryDirectory() as tmp:
+            srv_root = pathlib.Path(tmp)
+            svc = KaKaFilterService(srv_root, bundle_root=PROJECT_ROOT)
+            c0 = svc.storage.load_config()
+            c0["tablet_overrides"] = {"test_tablet": {"mode": "fixed_hide"}}
+            c0["unique_overrides"] = {"Heavy Belt": {"mode": "fixed_show"}}
+            c0["rules"].insert(0, {"id": "rule_custom_999", "is_custom": True, "section": "自定义规则", "title": "My Custom", "action": "Show", "stage_actions": {"campaign": "Show"}})
+            svc.storage.save_config(c0)
+
+            after_tab = svc.reset_section("tablets")
+            self.assertEqual(after_tab["tablet_overrides"], {})
+            self.assertIn("Heavy Belt", after_tab["unique_overrides"])
+
+            after_rules_keep = svc.reset_section("rules", delete_custom_rules=False)
+            self.assertTrue(any(r["id"] == "rule_custom_999" for r in after_rules_keep["rules"]))
+            self.assertIn("Heavy Belt", after_rules_keep["unique_overrides"])
+
+            after_rules_del = svc.reset_section("rules", delete_custom_rules=True)
+            self.assertFalse(any(r["id"] == "rule_custom_999" for r in after_rules_del["rules"]))
+
+            # Factory reset_to_defaults ALSO resets all Settings (output_dir, idle_timeout, replace_sounds, app_update, language)
+            c_mod = svc.storage.load_config()
+            c_mod["output_dir"] = "D:/CustomFilterDir"
+            c_mod["replace_sounds_on_update"] = True
+            c_mod["idle_timeout_minutes"] = 90
+            c_mod["language"] = "en"
+            c_mod["app_update"] = {"auto_check_on_startup": False, "download_dir": "D:/CustomDL", "ignored_version": "0.9.9"}
+            svc.storage.save_config(c_mod)
+            factory = svc.reset_to_defaults(delete_custom_rules=True)
+            self.assertEqual(factory["output_dir"], "auto")
+            self.assertFalse(factory["replace_sounds_on_update"])
+            self.assertEqual(factory["idle_timeout_minutes"], 30)
+            self.assertEqual(factory["language"], "zh")
+            self.assertTrue(factory["app_update"]["auto_check_on_startup"])
+            self.assertEqual(factory["app_update"]["download_dir"], "auto")
+            self.assertEqual(factory["app_update"]["ignored_version"], "")
+
+        # 4. UI refinements: no source filter, no tier card delete button, HasExplicitMod expand bug fixed,
+        #    Reset All in Settings, per-page reset buttons in all 5 subviews, enlarged always-expanded dock.
+        html_txt = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        app_js_txt = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        comp_js_txt = (PROJECT_ROOT / "web" / "ui_components.js").read_text(encoding="utf-8")
+        self.assertNotIn('id="marketSourceFilter"', html_txt)
+        self.assertNotIn('data-stc-del="', app_js_txt)
+        self.assertNotIn("state.condExpandedChips.has(idx)", app_js_txt)
+        for btn_id in ("btnResetMarketPage", "btnResetTabletsPage", "btnResetUniquesPage", "btnResetRulesPage", "btnResetStagesPage"):
+            self.assertIn(f'id="{btn_id}"', html_txt)
+        # btnResetAll must sit inside panel-settings, NOT inside floatingActionDock
+        dock_pos = html_txt.index('id="floatingActionDock"')
+        reset_all_pos = html_txt.index('id="btnResetAll"')
+        settings_pos = html_txt.index('id="panel-settings"')
+        self.assertTrue(settings_pos < reset_all_pos < dock_pos)
+        self.assertIn("syncPosition", comp_js_txt)
+
+    def test_v40_activity_heartbeat_plain_base_names_header_manage_and_tooltip_timing(self) -> None:
+        """v40: Accurate idle reset on user_active heartbeat, plain base naming + explanations, header Manage button, clean sync toast, -0.2s tooltips."""
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+        by_id = {r["id"]: r for r in cfg["rules"]}
+
+        # 1. Plain-language base naming replaces 升级制基底 / 选择制基底 and explains why in notes
+        for r in cfg["rules"]:
+            self.assertNotIn("升级制基底", r.get("title") or "")
+            self.assertNotIn("选择制基底", r.get("title") or "")
+        self.assertEqual(by_id["rule_0187"]["title"], "白装 · 优秀防具底材(高基础防)")
+        self.assertEqual(by_id["rule_0206"]["title"], "白装 · 实用基底底材(胸甲/箭袋/首饰)")
+        self.assertEqual(by_id["rule_0317"]["title"], "防具与副手 · 优秀底材")
+        self.assertEqual(by_id["rule_0319"]["title"], "胸甲/箭袋/首饰 · 实用底材")
+        for r in cfg["rules"]:
+            self.assertNotIn("易出极品", r.get("title") or "")
+            self.assertNotIn("低阶级", r.get("title") or "")
+            if r.get("section") == "稀有装备":
+                self.assertNotIn("高阶级", r.get("title") or "")
+        self.assertIn("优秀防具底材", by_id["rule_0187"]["note"])
+        self.assertIn("实用基底底材", by_id["rule_0206"]["note"])
+
+        # 2. /api/client-heartbeat resets IdleMonitor ONLY when user_active=True (not on passive heartbeat)
+        with tempfile.TemporaryDirectory() as tmp:
+            srv = create_server(
+                pathlib.Path(tmp),
+                host="127.0.0.1",
+                port=0,
+                idle_timeout_seconds=10.0,
+                bundle_root=PROJECT_ROOT,
+                auto_shutdown_on_close=False,
+            )
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                time.sleep(0.6)
+                req_passive = urllib.request.Request(
+                    f"{base_url}/api/client-heartbeat",
+                    data=json.dumps({"client_id": "tab1", "user_active": False}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req_passive, timeout=3) as resp:
+                    r1 = json.loads(resp.read().decode("utf-8"))
+                self.assertLess(r1["idle_remaining_seconds"], 9.6)
+
+                req_active = urllib.request.Request(
+                    f"{base_url}/api/client-heartbeat",
+                    data=json.dumps({"client_id": "tab1", "user_active": True}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req_active, timeout=3) as resp:
+                    r2 = json.loads(resp.read().decode("utf-8"))
+                self.assertGreater(r2["idle_remaining_seconds"], r1["idle_remaining_seconds"])
+            finally:
+                srv.stop_watchdog_event.set()
+                srv.shutdown()
+                srv.server_close()
+
+        # 3. Manage Categories button placed inside Rules table Category <th> header, clean sync toast, -0.2s tooltips
+        html_txt = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        i18n_txt = (PROJECT_ROOT / "web" / "i18n.js").read_text(encoding="utf-8")
+        app_js_txt = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        thead_pos = html_txt.index('id="ruleCondStageSelect"')
+        manage_pos = html_txt.index('id="btnManageRuleSections"')
+        col_sec_pos = html_txt.index('data-i18n="colSection"')
+        self.assertTrue(col_sec_pos < manage_pos < thead_pos)
+        self.assertIn('toastSyncBaseItemsOk: "物品库同步完成：共 {total} 项"', i18n_txt)
+        self.assertIn("tooltipDelayMs: 700", app_js_txt)
+        self.assertIn("}, 800);", app_js_txt)
+        self.assertIn("user_active: userActive", app_js_txt)
+
+    def test_v41_input_limits_wrapping_table_height_and_purpose_base_names(self) -> None:
+        """v41: Rule title wraps (max 150), category max 10, global input length/numeric bounds, adaptive wrapping table cells, and purpose-driven base names."""
+        from core.service import KaKaFilterService
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+
+        # 1. Backend save_config enforces strict text length caps & numeric bounds
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = KaKaFilterService(pathlib.Path(tmp), bundle_root=PROJECT_ROOT)
+            c0 = svc.storage.load_config()
+            c0["idle_timeout_minutes"] = 99999
+            c0["rules"][0]["title"] = "超长规则名称" * 40 + "\n换行符"
+            c0["rules"][0]["section"] = "超长分类名称超过十个字"
+            c0["rules"][0]["note"] = "注" * 500
+            c0["rules"][0]["font_size"] = 500
+            c0["price_tiers"][0]["name_zh"] = "超级无敌长档位名称超过二十个字" * 2
+            c0["price_tiers"][0]["min_value"] = -50
+            c0["stages"][0]["min_price"] = 10_000_000
+            saved = svc.save_config(c0)
+
+            self.assertEqual(saved["idle_timeout_minutes"], 1440)
+            self.assertEqual(len(saved["rules"][0]["title"]), 150)
+            self.assertNotIn("\n", saved["rules"][0]["title"])
+            self.assertEqual(len(saved["rules"][0]["section"]), 10)
+            self.assertEqual(len(saved["rules"][0]["note"]), 300)
+            self.assertEqual(saved["rules"][0]["font_size"], 100)
+            self.assertEqual(len(saved["price_tiers"][0]["name_zh"]), 20)
+            self.assertEqual(saved["price_tiers"][0]["min_value"], 0.0)
+            self.assertEqual(saved["stages"][0]["min_price"], 999999.0)
+
+        # 2. Frontend wrapping rule title textarea (maxlength=150), category maxlength=10, adaptive wrapping CSS, & validation guards
+        html_txt = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        css_txt = (PROJECT_ROOT / "web" / "styles.css").read_text(encoding="utf-8")
+        app_js_txt = (PROJECT_ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        comp_js_txt = (PROJECT_ROOT / "web" / "ui_components.js").read_text(encoding="utf-8")
+        self.assertIn('id="newRuleSectionInput" class="input" type="text" maxlength="10"', html_txt)
+        self.assertIn('maxlength="10" data-rule-field="section"', app_js_txt)
+        self.assertIn('class="input-cell rule-title-textarea auto-grow-textarea" rows="1" maxlength="150"', app_js_txt)
+        self.assertIn('maxlength="150" data-single-line-submit="1" data-unified-title="1"', app_js_txt)
+        self.assertIn('max="999999"', app_js_txt)
+        self.assertIn("bindInputValidationGuards", comp_js_txt)
+        self.assertIn("syncAutoTextareas", comp_js_txt)
+        self.assertIn(".rule-title-textarea", css_txt)
+        self.assertNotIn("height: auto !important;", css_txt)
+        self.assertIn("overflow-wrap: anywhere;", css_txt)
+
+    def test_v43_belt_bases_and_rare_quality_salvage(self) -> None:
+        """v43: Heavy Belt & Utility Belt added to white/magic choice bases; dedicated leveling rare quality salvage rule added."""
+        import copy
+        from core.filter_builder import build_stage_filter_text
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+        by_id = {r["id"]: r for r in cfg["rules"]}
+
+        # 1. White & magic choice bases include Heavy Belt & Utility Belt (19 total, matching rare rule_0319)
+        self.assertEqual(set(by_id["rule_0206"]["base_types"]), set(by_id["rule_0319"]["base_types"]))
+        self.assertEqual(set(by_id["rule_0303"]["base_types"]), set(by_id["rule_0319"]["base_types"]))
+        for rid in ("rule_0206", "rule_0303"):
+            self.assertIn("Heavy Belt", by_id[rid]["base_types"])
+            self.assertIn("Utility Belt", by_id[rid]["base_types"])
+            self.assertIn("腰带", by_id[rid]["note"])
+
+        # 2. Dedicated leveling rare quality salvage rule (rule_0322) + clean 25 salvagable classes on all 3 quality rules
+        self.assertIn("rule_0322", by_id)
+        r322 = by_id["rule_0322"]
+        self.assertEqual(r322["section"], "开荒装备")
+        self.assertEqual(r322["title"], "品质装备(稀有·换品质材料)")
+        self.assertEqual(r322["stage_actions"]["campaign"], "Show")
+        self.assertEqual(r322["stage_actions"]["endgame"], "Show")
+        self.assertEqual(r322["stage_actions"]["late"], "Hide")
+        self.assertEqual(r322["stage_actions"]["speed"], "Hide")
+        self.assertEqual(r322["stage_actions"]["mf"], "Hide")
+        self.assertIn("Rarity Rare", r322["extra_conditions"])
+        self.assertIn("Quality >= 5", r322["extra_conditions"])
+        self.assertIn("Quality >= 10", r322["stage_conditions"]["endgame"])
+
+        for rid in ("rule_0322", "rule_0220", "rule_0223"):
+            cls_set = set(by_id[rid]["classes"])
+            self.assertEqual(len(cls_set), 25)
+            for non_salvage in ("Quivers", "Amulets", "Rings", "Belts"):
+                self.assertNotIn(non_salvage, cls_set)
+            for wep_cls in ("One Hand Axes", "Two Hand Axes", "Flails"):
+                self.assertIn(wep_cls, cls_set)
+
+        # 3. v42 -> v43 migration adds belts, strips non-salvagable classes, and inserts rule_0322 before rule_0220
+        with tempfile.TemporaryDirectory() as tmp:
+            st = KaKaStorage(pathlib.Path(tmp), bundle_root=PROJECT_ROOT)
+            v42_cfg = copy.deepcopy(cfg)
+            v42_cfg["version"] = 42
+            v42_cfg["rules"] = [r for r in v42_cfg["rules"] if r["id"] != "rule_0322"]
+            for r in v42_cfg["rules"]:
+                if r["id"] in ("rule_0206", "rule_0303"):
+                    r["base_types"] = [b for b in r["base_types"] if b not in ("Heavy Belt", "Utility Belt")]
+                elif r["id"] in ("rule_0220", "rule_0223"):
+                    r["classes"] = list(r["classes"]) + ["Quivers", "Amulets", "Rings", "Belts"]
+            st.save_config(v42_cfg)
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 48)
+            mig_by_id = {r["id"]: r for r in mig["rules"]}
+            self.assertIn("Heavy Belt", mig_by_id["rule_0206"]["base_types"])
+            self.assertIn("Utility Belt", mig_by_id["rule_0303"]["base_types"])
+            self.assertIn("rule_0322", mig_by_id)
+            self.assertLess(mig_by_id["rule_0322"]["order"], mig_by_id["rule_0220"]["order"])
+            self.assertNotIn("Rings", mig_by_id["rule_0220"]["classes"])
+            self.assertNotIn("Quivers", mig_by_id["rule_0223"]["classes"])
+
+        # 4. Rendered campaign filter puts 品质装备(稀有·换品质材料) before 魔法/普通品质装 & 开荒稀有装备
+        camp_stage = next(s for s in cfg["stages"] if s["id"] == "campaign")
+        txt, _ = build_stage_filter_text(camp_stage, cfg, {})
+        p_rare_q = txt.index("# 品质装备(稀有·换品质材料)")
+        p_mag_q = txt.index("# 品质装备(魔法·换品质材料)")
+        p_norm_q = txt.index("# 品质装备(普通·换品质材料)")
+        p_sock = txt.index("# 带孔装备(拆巧匠石碎片)")
+        p_rare_lvl = txt.index("# 开荒稀有装备")
+        self.assertTrue(p_rare_q < p_mag_q < p_norm_q < p_sock < p_rare_lvl)
+        p_white_choice = txt.index("# 白装 · 实用基底底材(胸甲/箭袋/首饰)")
+        p_white_next = txt.index("# 白装 · 高物等首饰")
+        self.assertIn('"Heavy Belt"', txt[p_white_choice:p_white_next])
+        self.assertIn('"Utility Belt"', txt[p_white_choice:p_white_next])
+
+    def test_v44_white_base_transparent_background_styles(self) -> None:
+        """v44: All 7 white-base rules use translucent transparent dark bg with unique borders/text; v43->v44 preserves user custom bg."""
+        import copy
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+        by_id = {r["id"]: r for r in cfg["rules"]}
+
+        white_rids = ("rule_0191", "rule_0192", "rule_0186", "rule_0187", "rule_0206", "rule_0205", "rule_0209")
+        borders = [by_id[rid]["border_color"] for rid in white_rids]
+        texts = [by_id[rid]["text_color"] for rid in white_rids]
+        self.assertEqual(len(set(borders)), len(white_rids), "All 7 white-base rules should have distinct border colors")
+        self.assertEqual(len(set(texts)), len(white_rids), "All 7 white-base rules should have distinct text colors")
+        for rid in white_rids:
+            tc = [int(x) for x in by_id[rid]["text_color"].split()[:3]]
+            bc = [int(x) for x in by_id[rid]["border_color"].split()[:3]]
+            self.assertGreaterEqual(min(tc), 215, f"{rid} text must stay predominantly white, got {tc}")
+            self.assertLessEqual(max(tc) - min(tc), 16, f"{rid} text must stay low-saturation white, got {tc}")
+            self.assertLessEqual(max(bc) - min(bc), 30, f"{rid} border must stay white/silver-white, got {bc}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            st = KaKaStorage(pathlib.Path(tmp), bundle_root=PROJECT_ROOT)
+            v44_cfg = copy.deepcopy(cfg)
+            v44_cfg["version"] = 44
+            for r in v44_cfg["rules"]:
+                if r["id"] == "rule_0186":
+                    r["background_color"] = "0 0 0 160"  # previous v44 default -> should migrate to v45 pure white
+                    r["border_color"] = "236 108 92"
+                elif r["id"] == "rule_0191":
+                    r["background_color"] = "88 12 44 220"  # user custom -> must preserve
+            st.save_config(v44_cfg)
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 48)
+            m_by_id = {r["id"]: r for r in mig["rules"]}
+            self.assertEqual(m_by_id["rule_0186"]["background_color"], "0 0 0 165")
+            self.assertEqual(m_by_id["rule_0186"]["border_color"], "255 255 255")
+            self.assertEqual(m_by_id["rule_0191"]["background_color"], "88 12 44 220")
+
+    def test_v46_late_stage_ilvl_relaxed(self) -> None:
+        """v46: Late-stage equipment ItemLevel thresholds relaxed (78+ white/magic top bases, 80+ white jewelry, 75+ rare/high-tier magic) while Speed/MF keep 82+ white."""
+        import copy
+        from core.filter_builder import build_stage_filter_text
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+        by_id = {r["id"]: r for r in cfg["rules"]}
+
+        # 1. White top bases (including Ancestral Tiara in rule_0187) allow ilvl 78-80 in Late, 82+ in Speed/MF
+        self.assertIn("Ancestral Tiara", by_id["rule_0187"]["base_types"])
+        for rid in ("rule_0186", "rule_0187", "rule_0206"):
+            self.assertIn("ItemLevel >= 78", by_id[rid]["stage_conditions"]["late"])
+            self.assertIn("ItemLevel >= 82", by_id[rid]["stage_conditions"]["speed"])
+            self.assertIn("ItemLevel >= 82", by_id[rid]["stage_conditions"]["mf"])
+        self.assertEqual(by_id["rule_0205"]["title"], "白装 · 高物等首饰")
+        self.assertIn("ItemLevel >= 80", by_id["rule_0205"]["stage_conditions"]["late"])
+        self.assertIn("ItemLevel >= 82", by_id["rule_0205"]["stage_conditions"]["speed"])
+
+        # 2. Magic top bases 78+ in Late; high-tier magic & rare bases 75+ in Late
+        for rid in ("rule_0301", "rule_0302", "rule_0303"):
+            self.assertIn("ItemLevel >= 78", by_id[rid]["stage_conditions"]["late"])
+        for rid in ("rule_0217", "rule_0311", "rule_0317", "rule_0319", "rule_0320"):
+            self.assertIn("ItemLevel >= 75", by_id[rid]["stage_conditions"]["late"])
+
+        # 3. Rendered Late filter emits ItemLevel >= 78 for rule_0187 (showing ilvl 80 Ancestral Tiara!)
+        late_stage = next(s for s in cfg["stages"] if s["id"] == "late")
+        late_txt, _ = build_stage_filter_text(late_stage, cfg, {})
+        p187 = late_txt.index("# 白装 · 优秀防具底材(高基础防)")
+        p206 = late_txt.index("# 白装 · 实用基底底材(胸甲/箭袋/首饰)")
+        block_187 = late_txt[p187:p206]
+        self.assertIn('"Ancestral Tiara"', block_187)
+        self.assertIn("ItemLevel >= 78", block_187)
+
+        # 4. v45 -> v46 migration relaxes thresholds cleanly
+        with tempfile.TemporaryDirectory() as tmp:
+            st = KaKaStorage(pathlib.Path(tmp), bundle_root=PROJECT_ROOT)
+            v45_cfg = copy.deepcopy(cfg)
+            v45_cfg["version"] = 45
+            for r in v45_cfg["rules"]:
+                if r["id"] == "rule_0187":
+                    r["extra_conditions"] = ["Rarity Normal", "Corrupted False", "ItemLevel >= 81"]
+                    r["stage_conditions"]["late"] = ["Rarity Normal", "Corrupted False", "ItemLevel >= 81"]
+                elif r["id"] == "rule_0302":
+                    r["stage_conditions"]["late"] = ["Rarity Magic", "Corrupted False", "ItemLevel >= 80", "UnidentifiedItemTier >= 2"]
+                elif r["id"] == "rule_0317":
+                    r["stage_conditions"]["late"] = ["Rarity Rare", "Corrupted False", "ItemLevel >= 78", "UnidentifiedItemTier >= 2"]
+            st.save_config(v45_cfg)
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 48)
+            m_by_id = {r["id"]: r for r in mig["rules"]}
+            self.assertIn("ItemLevel >= 78", m_by_id["rule_0187"]["stage_conditions"]["late"])
+            self.assertIn("ItemLevel >= 78", m_by_id["rule_0302"]["stage_conditions"]["late"])
+            self.assertIn("ItemLevel >= 75", m_by_id["rule_0317"]["stage_conditions"]["late"])
+
+    def test_v47_weapon_base_stage_split(self) -> None:
+        """v47: Superseded mid-tier martial weapons moved to campaign/endgame transition rule_0323; Fanatic Bow & Akoyan Spear added to endgame weapon rules."""
+        import copy
+        from core.filter_builder import build_stage_filter_text
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+        by_id = {r["id"]: r for r in cfg["rules"]}
+
+        mid_tier = ("Tribal Bow", "Greatbow", "Seaglass Spear", "Helix Spear", "Morning Star", "Giant Maul")
+        for rid in ("rule_0186", "rule_0301", "rule_0311"):
+            bts = by_id[rid]["base_types"]
+            for old_bt in mid_tier:
+                self.assertNotIn(old_bt, bts, f"{old_bt} should be removed from {rid}")
+            self.assertIn("Fanatic Bow", bts)
+            self.assertIn("Akoyan Spear", bts)
+
+        # Unique-implicit endgame bases stay intact in rule_0186
+        for keep_bt in ("Sinister Quarterstaff", "Trarthan Cannon", "Cinquedea", "Charged Dirk", "Withered Wand", "Rattling Sceptre"):
+            self.assertIn(keep_bt, by_id["rule_0186"]["base_types"])
+
+        # Transition rule_0323: Show in campaign & endgame (50..77), Hide from late onward
+        self.assertIn("rule_0323", by_id)
+        r323 = by_id["rule_0323"]
+        self.assertEqual(r323["section"], "白装底材")
+        self.assertEqual(set(r323["base_types"]), set(mid_tier))
+        self.assertIn("ItemLevel >= 50", r323["extra_conditions"])
+        self.assertIn("ItemLevel < 78", r323["extra_conditions"])
+        self.assertEqual(r323["stage_actions"]["campaign"], "Show")
+        self.assertEqual(r323["stage_actions"]["endgame"], "Show")
+        for late_st in ("late", "speed", "mf", "price_only"):
+            self.assertEqual(r323["stage_actions"][late_st], "Hide")
+
+        # Late filter never Shows Tribal Bow as a white base
+        late_stage = next(s for s in cfg["stages"] if s["id"] == "late")
+        late_txt, _ = build_stage_filter_text(late_stage, cfg, {})
+        p186 = late_txt.index("# 白装 · 武器")
+        p323 = late_txt.index("# 白装 · 过渡武器底材")
+        self.assertNotIn('"Tribal Bow"', late_txt[p186:p323])
+        self.assertIn('"Fanatic Bow"', late_txt[p186:p323])
+        self.assertIn("Hide # 白装 · 过渡武器底材", late_txt)
+
+        # v46 -> v47 migration
+        with tempfile.TemporaryDirectory() as tmp:
+            st = KaKaStorage(pathlib.Path(tmp), bundle_root=PROJECT_ROOT)
+            v46_cfg = copy.deepcopy(cfg)
+            v46_cfg["version"] = 46
+            v46_cfg["rules"] = [r for r in v46_cfg["rules"] if r["id"] != "rule_0323"]
+            for r in v46_cfg["rules"]:
+                if r["id"] == "rule_0186":
+                    r["base_types"] = [b for b in r["base_types"] if b not in ("Fanatic Bow", "Akoyan Spear")] + ["Tribal Bow", "Greatbow"]
+            st.save_config(v46_cfg)
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 48)
+            m_by_id = {r["id"]: r for r in mig["rules"]}
+            self.assertIn("rule_0323", m_by_id)
+            self.assertNotIn("Tribal Bow", m_by_id["rule_0186"]["base_types"])
+            self.assertIn("Fanatic Bow", m_by_id["rule_0186"]["base_types"])
+
+    def test_v48_shadowing_fixes_and_docs(self) -> None:
+        """v48: Fix 3 Hide-before-Show shadowing bugs (Chance bases vs 82+ belts, Magic res rings vs T4/T5 magic rings, Prospero's Coin vs leveling gear) + sync Late desc."""
+        import copy
+        from core.filter_builder import build_stage_filter_text
+
+        storage = KaKaStorage(PROJECT_ROOT)
+        cfg = storage.build_default_config()
+        self.assertEqual(cfg["version"], 48)
+        by_id = {r["id"]: r for r in cfg["rules"]}
+
+        # 1. Template order prevents Hide-before-Show shadowing
+        self.assertLess(by_id["rule_0206"]["order"], by_id["rule_0191"]["order"])
+        self.assertLess(by_id["rule_0205"]["order"], by_id["rule_0191"]["order"])
+        self.assertLess(by_id["rule_0217"]["order"], by_id["rule_0210"]["order"])
+
+        # 2. Rendered MF & Pure Price filters emit Show rules before overlapping Hide rules, and hoist Prospero's Coin before gear
+        for sid in ("late", "speed", "mf", "price_only"):
+            st_obj = next(s for s in cfg["stages"] if s["id"] == sid)
+            txt, _ = build_stage_filter_text(st_obj, cfg, {})
+            self.assertLess(txt.index("# 白装 · 实用基底底材(胸甲/箭袋/首饰)"), txt.index("# 机会石底材"))
+            self.assertLess(txt.index("# 魔法 · 高阶级通用蓝装"), txt.index("# 魔法 · 抗性戒指"))
+            self.assertLess(txt.index("# 灵魂硬币"), txt.index("# 开荒首饰(普通)"))
+            self.assertLess(txt.index("# 任务道具"), txt.index("# 开荒首饰(普通)"))
+
+        # 3. Late stage description updated & v47 -> v48 migration fixes legacy rule orders
+        late_s = next(s for s in cfg["stages"] if s["id"] == "late")
+        self.assertIn("78+", late_s["description_zh"])
+        self.assertIn("75+", late_s["description_zh"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            st = KaKaStorage(pathlib.Path(tmp), bundle_root=PROJECT_ROOT)
+            v47_cfg = copy.deepcopy(cfg)
+            v47_cfg["version"] = 47
+            # Simulate old v47 order: move rule_0191 before rule_0206 and rule_0210 before rule_0217
+            rlist = v47_cfg["rules"]
+            r191 = next(r for r in rlist if r["id"] == "rule_0191")
+            rlist.remove(r191)
+            rlist.insert(next(i for i, r in enumerate(rlist) if r["id"] == "rule_0206"), r191)
+            r210 = next(r for r in rlist if r["id"] == "rule_0210")
+            rlist.remove(r210)
+            rlist.insert(next(i for i, r in enumerate(rlist) if r["id"] == "rule_0217"), r210)
+            for s in v47_cfg["stages"]:
+                if s["id"] == "late":
+                    s["description_zh"] = "中后期进阶刷图阶段：实时隐藏低于 0.5E 的杂物材料，热门装备收紧至物等80+、阶级4+、品质15%+，保留核心功能通货。"
+            st.save_config(v47_cfg)
+            mig = st.load_config()
+            self.assertEqual(mig["version"], 48)
+            m_by_id = {r["id"]: r for r in mig["rules"]}
+            self.assertLess(m_by_id["rule_0206"]["order"], m_by_id["rule_0191"]["order"])
+            self.assertLess(m_by_id["rule_0217"]["order"], m_by_id["rule_0210"]["order"])
+            m_late = next(s for s in mig["stages"] if s["id"] == "late")
+            self.assertIn("78+", m_late["description_zh"])
 
 
 if __name__ == "__main__":

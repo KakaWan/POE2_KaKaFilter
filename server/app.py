@@ -158,7 +158,7 @@ def _clear_pid_record(expected_pid: int | None = None) -> None:
         pass
 
 
-def run_serve(host: str, port: int, open_browser: bool, idle_timeout: float) -> int:
+def run_serve(host: str, port: int, open_browser: bool, idle_timeout: float | None) -> int:
     # 1. If a PID file exists, quickly check if that instance is already serving
     existing_rec = _read_pid_record()
     if existing_rec and existing_rec.get("port"):
@@ -213,7 +213,8 @@ def run_serve(host: str, port: int, open_browser: bool, idle_timeout: float) -> 
     url = f"http://{host}:{actual_port}"
     _write_pid_record(host, actual_port, os.getpid())
 
-    mins = int(round(idle_timeout / 60.0)) if idle_timeout > 0 else 0
+    eff_timeout = float(getattr(server, "idle_monitor", None).timeout_seconds) if hasattr(server, "idle_monitor") else float(idle_timeout or 0)
+    mins = int(round(eff_timeout / 60.0)) if eff_timeout > 0 else 0
     idle_hint = f"无操作 {mins} 分钟后将自动关闭服务" if mins > 0 else "已禁用自动超时关闭"
     print("=" * 60)
     print(f"  卡卡过滤 (KaKa Filter Studio) 已启动")
@@ -238,7 +239,7 @@ def run_serve(host: str, port: int, open_browser: bool, idle_timeout: float) -> 
     return 0
 
 
-def run_launch(host: str, port: int, open_browser: bool, idle_timeout: float) -> int:
+def run_launch(host: str, port: int, open_browser: bool, idle_timeout: float | None) -> int:
     """Start the web server detached in the background, verify health, open browser, and exit 0."""
     # 1. Reuse existing running server if present
     existing_rec = _read_pid_record()
@@ -258,6 +259,7 @@ def run_launch(host: str, port: int, open_browser: bool, idle_timeout: float) ->
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     log_handle = open(LOG_FILE, "w", encoding="utf-8", errors="replace")
 
+    idle_args = ["--idle-timeout", str(idle_timeout)] if idle_timeout is not None else []
     if is_frozen():
         cmd = [
             sys.executable,
@@ -266,8 +268,7 @@ def run_launch(host: str, port: int, open_browser: bool, idle_timeout: float) ->
             host,
             "--port",
             str(port),
-            "--idle-timeout",
-            str(idle_timeout),
+            *idle_args,
             "--no-browser",
         ]
     else:
@@ -279,8 +280,7 @@ def run_launch(host: str, port: int, open_browser: bool, idle_timeout: float) ->
             host,
             "--port",
             str(port),
-            "--idle-timeout",
-            str(idle_timeout),
+            *idle_args,
             "--no-browser",
         ]
 
@@ -483,8 +483,8 @@ def main() -> int:
     p_serve.add_argument(
         "--idle-timeout",
         type=float,
-        default=DEFAULT_IDLE_TIMEOUT_SECONDS,
-        help="无操作自动关闭秒数 (默认 1800 秒 = 30 分钟，0 表示不自动关闭)",
+        default=None,
+        help="无操作自动关闭秒数 (默认读取设置中的 30 分钟，0 表示不自动关闭)",
     )
 
     p_launch = sub.add_parser("launch", help="后台启动网页服务并自动打开浏览器，成功后立即返回")
@@ -494,8 +494,8 @@ def main() -> int:
     p_launch.add_argument(
         "--idle-timeout",
         type=float,
-        default=DEFAULT_IDLE_TIMEOUT_SECONDS,
-        help="无操作自动关闭秒数 (默认 1800 秒 = 30 分钟，0 表示不自动关闭)",
+        default=None,
+        help="无操作自动关闭秒数 (默认读取设置中的 30 分钟，0 表示不自动关闭)",
     )
 
     p_stop = sub.add_parser("stop", help="停止正在运行的网页配置服务")
@@ -525,11 +525,12 @@ def main() -> int:
             except OSError:
                 log_fp = None
         try:
+            raw_idle = getattr(args, "idle_timeout", None)
             return run_serve(
                 host,
                 port,
                 not getattr(args, "no_browser", False),
-                float(getattr(args, "idle_timeout", DEFAULT_IDLE_TIMEOUT_SECONDS)),
+                float(raw_idle) if raw_idle is not None else None,
             )
         finally:
             if log_fp is not None:
@@ -540,11 +541,12 @@ def main() -> int:
                 except Exception:
                     pass
     if cmd == "launch":
+        raw_idle = getattr(args, "idle_timeout", None)
         return run_launch(
             host,
             port,
             not getattr(args, "no_browser", False),
-            float(getattr(args, "idle_timeout", DEFAULT_IDLE_TIMEOUT_SECONDS)),
+            float(raw_idle) if raw_idle is not None else None,
         )
     if cmd == "stop":
         return run_stop(host, port)

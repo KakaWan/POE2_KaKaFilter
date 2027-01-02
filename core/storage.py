@@ -10,15 +10,18 @@ import shutil
 from typing import Any
 
 from .cn_catalog_patch import apply_cn_catalog_translations
+from .color_scheme import _STYLES, apply_kaka_color_scheme
 from .filter_parser import parse_multistage_reference_filters
 from .models import (
     BRAND_NAME_ZH,
     DEFAULT_APP_UPDATE,
     DEFAULT_DATA_SOURCES,
     DEFAULT_HIGH_VALUE_AUTO_SHOW,
+    DEFAULT_IDLE_TIMEOUT_MINUTES,
     DEFAULT_MARKET_STAGE_OVERRIDES,
     DEFAULT_PRICE_TIERS,
     DEFAULT_STAGES,
+    DEFAULT_UNIQUE_TIERS,
     LEGACY_STATIC_MATERIAL_STAGE_OVERRIDES,
     PRICE_API_URL,
     PRICE_COOLDOWN_SECONDS,
@@ -314,19 +317,22 @@ class KaKaStorage:
 
     def build_default_config(self) -> dict[str, Any]:
         return {
-            "version": 27,
+            "version": 48,
             "language": "zh",
             "api_url": PRICE_API_URL,
             "display_unit": "d",
             "output_dir": "auto",
             "replace_sounds_on_update": False,
+            "idle_timeout_minutes": DEFAULT_IDLE_TIMEOUT_MINUTES,
             "app_update": copy.deepcopy(DEFAULT_APP_UPDATE),
             "data_sources": copy.deepcopy(DEFAULT_DATA_SOURCES),
             "stages": copy.deepcopy(DEFAULT_STAGES),
             "price_tiers": copy.deepcopy(DEFAULT_PRICE_TIERS),
+            "unique_tiers": copy.deepcopy(DEFAULT_UNIQUE_TIERS),
             "rules": self.load_default_rules(),
             "item_overrides": copy.deepcopy(DEFAULT_MARKET_STAGE_OVERRIDES),
             "tablet_overrides": {},
+            "unique_overrides": {},
         }
 
     def _migrate_config_for_late_stage(self, data: dict[str, Any]) -> bool:
@@ -1271,8 +1277,1094 @@ class KaKaStorage:
             data["version"] = 27
             changed = True
 
-        if changed and int(data.get("version") or 0) < 27:
-            data["version"] = 27
+        # v28 migration: remove redundant currency rules now owned by Market tab (Scroll of Wisdom,
+        # Wombgifts, Exceptional Verisium, Flux Lv20) and move remaining Wombgifts rule into 裂隙 section.
+        if int(data.get("version") or 0) < 28:
+            if isinstance(rules, list):
+                redundant_ids = {"rule_0029", "rule_0030", "rule_0122", "rule_0127", "rule_0133"}
+                new_rules: list[dict[str, Any]] = []
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    if rid in redundant_ids and not r.get("condition_rows") and not r.get("stage_condition_rows"):
+                        continue
+                    if rid == "rule_0134":
+                        if r.get("section") == "先祖秘藏":
+                            r["section"] = "裂隙"
+                    new_rules.append(r)
+                for idx_r, r in enumerate(new_rules):
+                    r["order"] = idx_r
+                data["rules"] = new_rules
+                rules = new_rules
+            data["version"] = 28
+            changed = True
+
+        # v29 migration: move Uncut Skill/Spirit/Support Gems (rule_0139..0144) completely to Market tab
+        # and apply per-stage level defaults (Skill Lv19+ & Spirit Lv18+ in late/speed/mf; all in campaign/endgame).
+        if int(data.get("version") or 0) < 29:
+            if isinstance(rules, list):
+                uncut_gem_rule_ids = {
+                    "rule_0139",
+                    "rule_0140",
+                    "rule_0141",
+                    "rule_0142",
+                    "rule_0143",
+                    "rule_0144",
+                }
+                pruned_v29: list[dict[str, Any]] = []
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    if rid in uncut_gem_rule_ids and not r.get("condition_rows") and not r.get("stage_condition_rows"):
+                        continue
+                    pruned_v29.append(r)
+                for idx_r, r in enumerate(pruned_v29):
+                    r["order"] = idx_r
+                data["rules"] = pruned_v29
+                rules = pruned_v29
+
+            overrides_v29 = data.setdefault("item_overrides", {})
+            if isinstance(overrides_v29, dict):
+                active_stages_v29 = [s for s in (data.get("stages") or []) if isinstance(s, dict) and s.get("id")]
+                old_skill_low = {"campaign": True, "endgame": True, "late": True, "speed": False, "mf": False}
+                old_skill_19 = {"campaign": True, "endgame": True, "late": True, "speed": True, "mf": False}
+                v29_gem_keys = [
+                    *[f"Uncut Skill Gem (Level {lvl})" for lvl in range(1, 21)],
+                    *[f"Uncut Spirit Gem (Level {lvl})" for lvl in range(4, 21)],
+                ]
+                for eng in v29_gem_keys:
+                    def_ov = DEFAULT_MARKET_STAGE_OVERRIDES.get(eng)
+                    if not def_ov:
+                        continue
+                    cur_ov = overrides_v29.get(eng)
+                    if not isinstance(cur_ov, dict):
+                        ov_copy = copy.deepcopy(def_ov)
+                        st_map = ov_copy.setdefault("stages", {})
+                        for st in active_stages_v29:
+                            if st.get("strict_price_currency"):
+                                continue
+                            sid = str(st["id"])
+                            if sid not in st_map:
+                                src_id = str(st.get("cloned_from") or "endgame")
+                                st_map[sid] = bool(st_map.get(src_id, st_map.get("endgame", True)))
+                        overrides_v29[eng] = ov_copy
+                    elif cur_ov.get("mode") == "stage_select" and isinstance(cur_ov.get("stages"), dict):
+                        has_media = (
+                            str(cur_ov.get("sound_mode") or "auto").lower() in ("none", "custom")
+                            or bool(cur_ov.get("minimap_override"))
+                            or bool(cur_ov.get("min_tier_id") or cur_ov.get("tier_id"))
+                        )
+                        if has_media:
+                            continue
+                        cur_st = cur_ov["stages"]
+                        is_old_skill_low = eng.startswith("Uncut Skill Gem (Level ") and eng != "Uncut Skill Gem (Level 19)" and eng != "Uncut Skill Gem (Level 20)" and all(
+                            bool(cur_st.get(k)) == v for k, v in old_skill_low.items()
+                        )
+                        is_old_skill_19 = eng == "Uncut Skill Gem (Level 19)" and all(
+                            bool(cur_st.get(k)) == v for k, v in old_skill_19.items()
+                        )
+                        if is_old_skill_low or is_old_skill_19:
+                            for k, v in def_ov["stages"].items():
+                                cur_st[k] = v
+            data["version"] = 29
+            changed = True
+
+        # v30 migration: remove redundant Thaumaturgic Flux base rule (rule_0123, Lv5~20 all live in Market),
+        # rename rule_0134 ("剩余孕育赠礼" -> "其它孕育赠礼"), and rename rule_0230 ("未知新物品提醒", Scheme B).
+        if int(data.get("version") or 0) < 30:
+            if isinstance(rules, list):
+                pruned_v30: list[dict[str, Any]] = []
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    if rid == "rule_0123" and not r.get("condition_rows") and not r.get("stage_condition_rows"):
+                        continue
+                    if rid == "rule_0134" and r.get("title") == "剩余孕育赠礼":
+                        r["title"] = "其它孕育赠礼"
+                    if rid == "rule_0230":
+                        if r.get("title") == "全局兜底 · 其余未命中物品":
+                            r["title"] = "未知新物品提醒"
+                        r["price_mode"] = "fixed_show"
+                        sa_230 = r.get("stage_actions")
+                        if isinstance(sa_230, dict):
+                            for k in list(sa_230.keys()):
+                                sa_230[k] = "Show"
+                    pruned_v30.append(r)
+                for idx_r, r in enumerate(pruned_v30):
+                    r["order"] = idx_r
+                data["rules"] = pruned_v30
+                rules = pruned_v30
+            data["version"] = 30
+            changed = True
+
+        # v31 migration: restructure legacy 全局装备 + 开荒装备 into the unidentified-first 7-section
+        # gear architecture (特定基底 / 卓越装备 / 已鉴定词缀 / 白装底材 / 魔法装备 / 稀有装备 / 开荒装备含带孔拆巧匠石),
+        # while preserving all non-gear rules and all user-created custom rules (rule_custom_*).
+        if int(data.get("version") or 0) < 31:
+            if isinstance(rules, list):
+                new_gear_sections = {
+                    "特定基底",
+                    "卓越装备",
+                    "已鉴定词缀",
+                    "白装底材",
+                    "魔法装备",
+                    "稀有装备",
+                    "开荒装备",
+                }
+                legacy_gear_sections = {"全局装备", "开荒装备"} | new_gear_sections
+                default_rules_v31 = self.load_default_rules()
+                restructured_gear = [
+                    copy.deepcopy(dr)
+                    for dr in default_rules_v31
+                    if isinstance(dr, dict) and dr.get("section") in new_gear_sections
+                ]
+                active_stages_v31 = [s for s in (data.get("stages") or []) if isinstance(s, dict) and s.get("id")]
+                for nr in restructured_gear:
+                    sa_map = nr.setdefault("stage_actions", {})
+                    sc_map = nr.setdefault("stage_conditions", {})
+                    for st in active_stages_v31:
+                        sid = str(st["id"])
+                        if sid not in sa_map:
+                            src_id = "mf" if sid == "price_only" else str(st.get("cloned_from") or "endgame")
+                            sa_map[sid] = sa_map.get(src_id, sa_map.get("endgame", nr.get("action", "Show")))
+                        if sid not in sc_map:
+                            src_id = "mf" if sid == "price_only" else str(st.get("cloned_from") or "")
+                            if src_id and src_id in sc_map:
+                                sc_map[sid] = copy.deepcopy(sc_map[src_id])
+
+                prefix_v31: list[dict[str, Any]] = []
+                suffix_v31: list[dict[str, Any]] = []
+                custom_gear_v31: list[dict[str, Any]] = []
+                seen_gear_v31 = False
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    is_custom = rid.startswith("rule_custom_") or bool(r.get("is_custom"))
+                    sec = str(r.get("section") or "")
+                    if sec in legacy_gear_sections and not is_custom:
+                        seen_gear_v31 = True
+                        continue
+                    if sec in legacy_gear_sections and is_custom:
+                        custom_gear_v31.append(r)
+                        continue
+                    if not seen_gear_v31:
+                        prefix_v31.append(r)
+                    else:
+                        suffix_v31.append(r)
+
+                merged_v31 = prefix_v31 + custom_gear_v31 + restructured_gear + suffix_v31
+                for idx_r, r in enumerate(merged_v31):
+                    r["order"] = idx_r
+                data["rules"] = merged_v31
+                rules = merged_v31
+            data["version"] = 31
+            changed = True
+
+        # v32 migration: move static Unique base-list / catch-all rules (rule_0060..0065, 0070, 0172, 0180)
+        # into the dedicated dynamic 「传奇装备」 tab (unique_overrides), while keeping the 7 special-condition
+        # Unique rules (双瓦/瓦尔/卡兰德之触/三孔/两孔传奇) at top priority in 「高价传奇」.
+        if int(data.get("version") or 0) < 32:
+            if not isinstance(data.get("unique_overrides"), dict):
+                data["unique_overrides"] = {}
+            if isinstance(rules, list):
+                retired_static_unique_ids = {
+                    "rule_0060",
+                    "rule_0061",
+                    "rule_0062",
+                    "rule_0063",
+                    "rule_0064",
+                    "rule_0065",
+                    "rule_0070",
+                    "rule_0172",
+                    "rule_0180",
+                }
+                pruned_v32: list[dict[str, Any]] = []
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    if (
+                        rid in retired_static_unique_ids
+                        and not r.get("condition_rows")
+                        and not r.get("stage_condition_rows")
+                    ):
+                        continue
+                    pruned_v32.append(r)
+                for idx_r, r in enumerate(pruned_v32):
+                    r["order"] = idx_r
+                data["rules"] = pruned_v32
+                rules = pruned_v32
+            data["version"] = 32
+            changed = True
+
+        # v33 migration:
+        # 1) Consolidate 1-rule orphan league/stack sections (全局通货 / 先祖秘藏 / 裂隙) into 全局配置
+        #    so there are zero single-rule orphan categories.
+        # 2) Apply the refined cohesive per-section color families (cosmic 特定基底, unified 卓越装备 incl. 双瓦装备,
+        #    graded sub-tiers across all non-global/non-leveling sections) onto built-in rules while leaving
+        #    user custom rules untouched.
+        if int(data.get("version") or 0) < 33:
+            if isinstance(rules, list):
+                orphan_to_global_ids = {"rule_0016", "rule_0128", "rule_0134"}
+                moved_global: list[dict[str, Any]] = []
+                remaining_v33: list[dict[str, Any]] = []
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    if rid in orphan_to_global_ids and r.get("section") in ("全局通货", "先祖秘藏", "裂隙"):
+                        r["section"] = "全局配置"
+                        moved_global.append(r)
+                    else:
+                        remaining_v33.append(r)
+                if moved_global:
+                    insert_at = next(
+                        (i for i, r in enumerate(remaining_v33) if r.get("section") == "全局配置"),
+                        len(remaining_v33),
+                    )
+                    remaining_v33[insert_at:insert_at] = moved_global
+                builtin_to_restyle = [
+                    r
+                    for r in remaining_v33
+                    if isinstance(r, dict)
+                    and not (str(r.get("id") or "").startswith("rule_custom_") or bool(r.get("is_custom")))
+                    and str(r.get("section") or "") not in ("全局配置", "开荒装备")
+                ]
+                apply_kaka_color_scheme(builtin_to_restyle)
+                for idx_r, r in enumerate(remaining_v33):
+                    r["order"] = idx_r
+                data["rules"] = remaining_v33
+                rules = remaining_v33
+            data["version"] = 33
+            changed = True
+
+        # v34 migration:
+        # 1) Add dedicated `unique_tiers` (Burnt-Orange / Copper-Gold Unique visual family, always-on Unique voices).
+        # 2) Simplify 高价传奇 from 7 rules down to 5 crisp special-condition rules (retiring redundant split
+        #    rule_0056 & rule_0058 while broadening rule_0057 三孔传奇 to Sockets >= 3).
+        # 3) Map any legacy tier_* IDs in unique_overrides to matching utier_* IDs.
+        if int(data.get("version") or 0) < 34:
+            if not isinstance(data.get("unique_tiers"), list) or not data.get("unique_tiers"):
+                data["unique_tiers"] = copy.deepcopy(DEFAULT_UNIQUE_TIERS)
+            u_ov = data.get("unique_overrides")
+            if isinstance(u_ov, dict):
+                t_map = {
+                    "tier_d100": "utier_d30",
+                    "tier_d30": "utier_d30",
+                    "tier_d10": "utier_d10",
+                    "tier_d1": "utier_d1",
+                    "tier_c1": "utier_c1",
+                    "tier_low": "utier_low",
+                }
+                for ov in u_ov.values():
+                    if not isinstance(ov, dict):
+                        continue
+                    for k in ("min_tier_id", "tier_id"):
+                        if ov.get(k) in t_map:
+                            ov[k] = t_map[ov[k]]
+            if isinstance(rules, list):
+                pruned_v34: list[dict[str, Any]] = []
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    if rid in ("rule_0056", "rule_0058") and not r.get("condition_rows") and not r.get("stage_condition_rows"):
+                        continue
+                    if rid == "rule_0057" and not r.get("condition_rows") and not r.get("stage_condition_rows"):
+                        r["title"] = "三孔及以上传奇"
+                        r["classes"] = []
+                        r["extra_conditions"] = ["Rarity Unique", "Sockets >= 3"]
+                        r["note"] = BUILTIN_RULE_NOTES.get("rule_0057", r.get("note", ""))
+                    if rid == "rule_0059" and not r.get("condition_rows") and not r.get("stage_condition_rows"):
+                        r["note"] = BUILTIN_RULE_NOTES.get("rule_0059", r.get("note", ""))
+                    pruned_v34.append(r)
+                for idx_r, r in enumerate(pruned_v34):
+                    r["order"] = idx_r
+                data["rules"] = pruned_v34
+                rules = pruned_v34
+            data["version"] = 34
+            changed = True
+
+        # v35 migration (4-Tier Unique Grading + Clean Self-Contained Notes):
+        # 1) Migrate untouched 5-tier default unique_tiers (with utier_d30) to the streamlined 4-tier
+        #    DEFAULT_UNIQUE_TIERS (超级传奇/高级传奇/进阶传奇/普通传奇, with 进阶传奇.mp3).
+        # 2) Remap any utier_d30 references in unique_overrides -> utier_d10.
+        # 3) Refresh untouched built-in rule notes to remove base/unique counts & cross-rule references.
+        if int(data.get("version") or 0) < 35:
+            cur_u_tiers = data.get("unique_tiers")
+            if isinstance(cur_u_tiers, list):
+                cur_ids = [str(t.get("id") or "") for t in cur_u_tiers if isinstance(t, dict)]
+                if cur_ids == ["utier_d30", "utier_d10", "utier_d1", "utier_c1", "utier_low"]:
+                    data["unique_tiers"] = copy.deepcopy(DEFAULT_UNIQUE_TIERS)
+                else:
+                    for t in cur_u_tiers:
+                        if isinstance(t, dict) and t.get("id") == "utier_c1" and str(t.get("sound_file") or "") == "传奇装备.mp3":
+                            t["sound_file"] = "进阶传奇.mp3"
+            else:
+                data["unique_tiers"] = copy.deepcopy(DEFAULT_UNIQUE_TIERS)
+
+            u_ov = data.get("unique_overrides")
+            if isinstance(u_ov, dict):
+                for ov in u_ov.values():
+                    if not isinstance(ov, dict):
+                        continue
+                    for k in ("min_tier_id", "tier_id"):
+                        if ov.get(k) == "utier_d30":
+                            ov[k] = "utier_d10"
+
+            data["version"] = 35
+            changed = True
+
+        # v36 migration (Fix multi-socket Unique coverage & >= socket operators):
+        # Clear legacy 2H/Chest-only classes on rule_0057 so Sockets >= 3 covers ALL equipment slots
+        # (including 1H/Helm/Glove/Boot/Shield 3-socket & 4/5/6-socket Uniques), rename to "三孔及以上传奇",
+        # and broaden rule_0182/rule_0184 to Sockets >= 4 / Sockets >= 3.
+        if int(data.get("version") or 0) < 36:
+            if isinstance(rules, list):
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    has_custom_conds = bool(r.get("condition_rows") or r.get("stage_condition_rows"))
+                    if rid == "rule_0057" and not has_custom_conds:
+                        if r.get("title") in ("三孔传奇", ""):
+                            r["title"] = "三孔及以上传奇"
+                        r["classes"] = []
+                        r["extra_conditions"] = ["Rarity Unique", "Sockets >= 3"]
+                        if not str(r.get("note") or "").strip() or "天然 3 孔及以上的传奇暗金装备" in str(r.get("note") or ""):
+                            r["note"] = BUILTIN_RULE_NOTES.get("rule_0057", r.get("note", ""))
+                    elif rid == "rule_0182" and not has_custom_conds:
+                        r["extra_conditions"] = [
+                            "Sockets >= 4" if str(c).strip() == "Sockets 4" else c
+                            for c in (r.get("extra_conditions") or [])
+                        ]
+                    elif rid == "rule_0184" and not has_custom_conds:
+                        r["extra_conditions"] = [
+                            "Sockets >= 3" if str(c).strip() == "Sockets 3" else c
+                            for c in (r.get("extra_conditions") or [])
+                        ]
+            data["version"] = 36
+            changed = True
+
+        # v37 migration (Full Audit Hardening + Perfect Rune Live-Cutoff Release):
+        # 1) Exact BaseType matching for 卡兰德之触 (Ring), 蓝玉/红玉/翡翠 (Sapphire/Ruby/Emerald), and 金币 (Gold).
+        # 2) Narrow rule_0147 (技能石) from broad "Gem" to ["Skill Gem", "Support Gem"] so future Uncut Gems never hide.
+        # 3) Add missing POE2 weapon classes (One Hand Axes, Two Hand Axes, Flails) to socket/quality/leveling rules.
+        # 4) Add Rarity <= Rare guard to 17 non-Unique Charm/Flask/Relic/Jewel/Exceptional rules (category-reorder safe).
+        # 5) Release untouched Perfect Rebirth Rune & Perfect Vision Rune overrides back to live price cutoffs.
+        if int(data.get("version") or 0) < 37:
+            exact_bt_rids = {"rule_0055", "rule_0177", "rule_0178", "rule_0179", "rule_0227", "rule_0228"}
+            add_1h_rids = {"rule_0059", "rule_0184", "rule_0185"}
+            add_2h_rids = {"rule_0182", "rule_0183"}
+            add_all_wep_rids = {
+                "rule_0181", "rule_0218", "rule_0219", "rule_0220", "rule_0221",
+                "rule_0222", "rule_0223", "rule_0224", "rule_0321",
+            }
+            non_unique_guard_rids = {
+                "rule_0066", "rule_0067", "rule_0068", "rule_0069", "rule_0071",
+                "rule_0173", "rule_0174", "rule_0175", "rule_0176", "rule_0177", "rule_0178", "rule_0179",
+                "rule_0181", "rule_0182", "rule_0183", "rule_0184", "rule_0185",
+            }
+            if isinstance(rules, list):
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    has_custom_conds = bool(r.get("condition_rows") or r.get("stage_condition_rows"))
+                    if rid in exact_bt_rids and not has_custom_conds:
+                        r["base_type_exact"] = True
+                    if rid == "rule_0147" and not has_custom_conds:
+                        if list(r.get("classes") or []) == ["Gem"]:
+                            r["classes"] = ["Skill Gem", "Support Gem"]
+                    if rid in add_1h_rids and not has_custom_conds:
+                        cls_list = list(r.get("classes") or [])
+                        for c_add in ("One Hand Axes", "Flails"):
+                            if c_add not in cls_list:
+                                cls_list.append(c_add)
+                        r["classes"] = cls_list
+                    elif rid in add_2h_rids and not has_custom_conds:
+                        cls_list = list(r.get("classes") or [])
+                        if "Two Hand Axes" not in cls_list:
+                            cls_list.append("Two Hand Axes")
+                        r["classes"] = cls_list
+                    elif rid in add_all_wep_rids and not has_custom_conds:
+                        cls_list = list(r.get("classes") or [])
+                        for c_add in ("One Hand Axes", "Two Hand Axes", "Flails"):
+                            if c_add not in cls_list:
+                                cls_list.append(c_add)
+                        r["classes"] = cls_list
+                    if rid in non_unique_guard_rids and not has_custom_conds:
+                        ex = list(r.get("extra_conditions") or [])
+                        if not any("Rarity" in str(c) for c in ex):
+                            r["extra_conditions"] = ["Rarity <= Rare", *ex]
+                        sc = r.get("stage_conditions")
+                        if isinstance(sc, dict):
+                            for sk, sv in list(sc.items()):
+                                if isinstance(sv, list) and not any("Rarity" in str(c) for c in sv):
+                                    sc[sk] = ["Rarity <= Rare", *sv]
+
+            # Release untouched legacy Perfect Rune stage locks back to live price cutoffs
+            ov_v37 = data.get("item_overrides")
+            if isinstance(ov_v37, dict):
+                legacy_11100 = {"campaign": True, "endgame": True, "late": True, "speed": False, "mf": False}
+                for rune_eng in ("Perfect Rebirth Rune", "Perfect Vision Rune"):
+                    ov_item = ov_v37.get(rune_eng)
+                    if not isinstance(ov_item, dict):
+                        continue
+                    has_extra_cfg = bool(
+                        ov_item.get("min_tier_id")
+                        or ov_item.get("tier_id")
+                        or ov_item.get("minimap_override")
+                        or str(ov_item.get("sound_mode") or "auto").lower() in ("custom", "none")
+                    )
+                    st_map = ov_item.get("stages") or {}
+                    matches_legacy = (
+                        ov_item.get("mode") == "stage_select"
+                        and all(bool(st_map.get(k)) == v for k, v in legacy_11100.items())
+                    )
+                    if matches_legacy and not has_extra_cfg:
+                        ov_v37.pop(rune_eng, None)
+
+            data["version"] = 37
+            changed = True
+
+        # v38 migration (High-iLvl Gear & Flask Hardening + White-Base White Background + Configurable 15m Idle):
+        # 1) Fix high-iLvl White crafting bases (rule_0186/0187/0206) so low-level ilvl 50-80 drops NEVER
+        #    trigger 高物等装备.mp3: raise thresholds to 81+ (campaign/endgame/late) & 82+ (speed/mf/price_only),
+        #    and enable exact BaseType matching on explicit gear base lists.
+        # 2) Tighten Flask rules (rule_0071~0075): exact BaseType, Corrupted False on 高物等药剂, Rarity <= Magic
+        #    on 品质药剂 with stage-appropriate cutoffs (Hide in speed/mf/price_only so low-tier flasks never leak).
+        # 3) Restrict rule_0217 (高阶级通用蓝装) to equipment classes only and add ItemLevel floors to Magic/Rare
+        #    endgame gear rules (rule_0217, 0301~0303, 0311~0320) so low-level items never masquerade as endgame drops.
+        # 4) Restore crisp White background (白底, zero green) on all untouched 白装底材 rules.
+        # 5) Default idle_timeout_minutes to 15.
+        if int(data.get("version") or 0) < 38:
+            data.setdefault("idle_timeout_minutes", DEFAULT_IDLE_TIMEOUT_MINUTES)
+            all_equip_classes = [
+                "Wands", "Sceptres", "Spears", "One Hand Maces", "Bows", "Staves", "Quarterstaves",
+                "Crossbows", "Talismans", "Two Hand Maces", "Quivers", "Foci", "Shields", "Bucklers",
+                "Body Armours", "Helmets", "Gloves", "Boots", "Amulets", "Rings", "Belts",
+                "One Hand Swords", "Two Hand Swords", "Daggers", "Traps", "Targes",
+                "One Hand Axes", "Two Hand Axes", "Flails",
+            ]
+            exact_gear_rids = {
+                "rule_0071", "rule_0072", "rule_0074", "rule_0075",
+                "rule_0186", "rule_0187", "rule_0206", "rule_0191",
+                "rule_0209", "rule_0210", "rule_0211",
+                "rule_0301", "rule_0302", "rule_0303",
+                "rule_0311", "rule_0313", "rule_0315", "rule_0317", "rule_0319",
+            }
+            white_palette_map = {
+                "rule_0191": ("white_chance", {"54 48 34 248"}),
+                "rule_0192": ("white_gloves75", {"26 70 58 246"}),
+                "rule_0186": ("white_weapon", {"22 62 50 246"}),
+                "rule_0187": ("white_upgrade", {"22 54 58 244"}),
+                "rule_0206": ("white_choice", {"30 58 42 244"}),
+                "rule_0205": ("white_jewelry82", {"32 46 58 242"}),
+                "rule_0209": ("white_res_ring", {"20 24 28 225"}),
+            }
+            if isinstance(rules, list):
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    has_custom_conds = bool(r.get("condition_rows") or r.get("stage_condition_rows"))
+
+                    # Restore white-base crisp white background if still using untouched v33 green/dark defaults
+                    if rid in white_palette_map:
+                        pal_key, legacy_bgs = white_palette_map[rid]
+                        if str(r.get("background_color") or "") in legacy_bgs and pal_key in _STYLES:
+                            r.update(_STYLES[pal_key])
+
+                    if has_custom_conds:
+                        continue
+
+                    if rid in exact_gear_rids:
+                        r["base_type_exact"] = True
+
+                    if rid == "rule_0071":
+                        r["extra_conditions"] = ["Rarity <= Magic", "Corrupted False", "Quality >= 21"]
+                        r["stage_conditions"] = {
+                            "mf": ["Rarity <= Magic", "Corrupted False", "Quality >= 25"],
+                            "price_only": ["Rarity <= Magic", "Corrupted False", "Quality >= 25"],
+                        }
+                    elif rid == "rule_0072":
+                        r["extra_conditions"] = ["Rarity Normal Magic", "Corrupted False", "ItemLevel >= 82"]
+                        r["stage_conditions"] = {
+                            "speed": ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"],
+                            "mf": ["Rarity Normal", "Corrupted False", "ItemLevel >= 83"],
+                            "price_only": ["Rarity Normal", "Corrupted False", "ItemLevel >= 83"],
+                        }
+                    elif rid == "rule_0073":
+                        r["extra_conditions"] = ["Rarity <= Magic", "Quality >= 5"]
+                        r["stage_conditions"] = {
+                            "endgame": ["Rarity <= Magic", "Quality >= 10"],
+                            "late": ["Rarity <= Magic", "Quality >= 15"],
+                            "speed": ["Rarity <= Magic", "Quality >= 15"],
+                            "mf": ["Rarity <= Magic", "Quality >= 15"],
+                            "price_only": ["Rarity <= Magic", "Quality >= 15"],
+                        }
+                        sa_73 = r.get("stage_actions")
+                        if isinstance(sa_73, dict) and sa_73.get("speed") == "Show" and sa_73.get("mf") == "Hide":
+                            sa_73["speed"] = "Hide"
+                    elif rid in ("rule_0186", "rule_0187", "rule_0206"):
+                        r["extra_conditions"] = ["Rarity Normal", "Corrupted False", "ItemLevel >= 81"]
+                        r["stage_conditions"] = {
+                            "endgame": ["Rarity Normal", "Corrupted False", "ItemLevel >= 81"],
+                            "late": ["Rarity Normal", "Corrupted False", "ItemLevel >= 81"],
+                            "speed": ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"],
+                            "mf": ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"],
+                            "price_only": ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"],
+                        }
+                    elif rid in ("rule_0301", "rule_0302", "rule_0303"):
+                        r["extra_conditions"] = ["Rarity Magic", "Corrupted False", "ItemLevel >= 65", "UnidentifiedItemTier >= 1"]
+                        r["stage_conditions"] = {
+                            "endgame": ["Rarity Magic", "Corrupted False", "ItemLevel >= 75", "UnidentifiedItemTier >= 2"],
+                            "late": ["Rarity Magic", "Corrupted False", "ItemLevel >= 80", "UnidentifiedItemTier >= 2"],
+                            "speed": ["Rarity Magic", "Corrupted False", "ItemLevel >= 81", "UnidentifiedItemTier >= 3"],
+                            "mf": ["Rarity Magic", "Corrupted False", "ItemLevel >= 82", "UnidentifiedItemTier >= 3"],
+                            "price_only": ["Rarity Magic", "Corrupted False", "ItemLevel >= 82", "UnidentifiedItemTier >= 3"],
+                        }
+                    elif rid == "rule_0217":
+                        if not (r.get("classes") or []):
+                            r["classes"] = list(all_equip_classes)
+                        r["extra_conditions"] = ["Rarity Magic", "UnidentifiedItemTier >= 2"]
+                        r["stage_conditions"] = {
+                            "endgame": ["Rarity Magic", "ItemLevel >= 65", "UnidentifiedItemTier >= 3"],
+                            "late": ["Rarity Magic", "ItemLevel >= 78", "UnidentifiedItemTier >= 3"],
+                            "speed": ["Rarity Magic", "ItemLevel >= 80", "UnidentifiedItemTier >= 4"],
+                            "mf": ["Rarity Magic", "ItemLevel >= 81", "UnidentifiedItemTier >= 5"],
+                            "price_only": ["Rarity Magic", "ItemLevel >= 81", "UnidentifiedItemTier >= 5"],
+                        }
+                    elif rid in ("rule_0311", "rule_0313", "rule_0315", "rule_0317", "rule_0319"):
+                        r["extra_conditions"] = ["Rarity Rare", "Corrupted False", "UnidentifiedItemTier >= 1"]
+                        r["stage_conditions"] = {
+                            "endgame": ["Rarity Rare", "Corrupted False", "ItemLevel >= 65", "UnidentifiedItemTier >= 2"],
+                            "late": ["Rarity Rare", "Corrupted False", "ItemLevel >= 78", "UnidentifiedItemTier >= 2"],
+                            "speed": ["Rarity Rare", "Corrupted False", "ItemLevel >= 80", "UnidentifiedItemTier >= 3"],
+                            "mf": ["Rarity Rare", "Corrupted False", "ItemLevel >= 81", "UnidentifiedItemTier >= 4"],
+                            "price_only": ["Rarity Rare", "Corrupted False", "ItemLevel >= 81", "UnidentifiedItemTier >= 4"],
+                        }
+                    elif rid in ("rule_0312", "rule_0314", "rule_0316", "rule_0318", "rule_0320"):
+                        r["extra_conditions"] = ["Rarity Rare", "UnidentifiedItemTier >= 2"]
+                        r["stage_conditions"] = {
+                            "endgame": ["Rarity Rare", "ItemLevel >= 65", "UnidentifiedItemTier >= 3"],
+                            "late": ["Rarity Rare", "ItemLevel >= 78", "UnidentifiedItemTier >= 4"],
+                            "speed": ["Rarity Rare", "ItemLevel >= 80", "UnidentifiedItemTier >= 5"],
+                            "mf": ["Rarity Rare", "ItemLevel >= 81", "UnidentifiedItemTier >= 5"],
+                            "price_only": ["Rarity Rare", "ItemLevel >= 81", "UnidentifiedItemTier >= 5"],
+                        }
+            data["version"] = 38
+            changed = True
+
+        # v39 migration (Default Idle Timeout 30m + Hide Leveling Quality Gear in Late Stage):
+        # 1) Update untouched v38 default idle_timeout_minutes (15) to 30 minutes.
+        # 2) Close leveling salvage quality gear (rule_0220 & rule_0223) in Late stage by default
+        #    (Campaign & Endgame stay Show; Late/Speed/MF/Pure-Price Hide).
+        if int(data.get("version") or 0) < 39:
+            if data.get("idle_timeout_minutes") in (None, 15):
+                data["idle_timeout_minutes"] = DEFAULT_IDLE_TIMEOUT_MINUTES
+            if isinstance(rules, list):
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    if str(r.get("id") or "") in ("rule_0220", "rule_0223"):
+                        sa_q = r.get("stage_actions")
+                        if isinstance(sa_q, dict) and sa_q.get("late") == "Show" and sa_q.get("speed") == "Hide":
+                            sa_q["late"] = "Hide"
+            data["version"] = 39
+            changed = True
+
+        # v40 migration (Plain-language renaming of 升级制基底 / 选择制基底 into understandable slot names):
+        if int(data.get("version") or 0) < 40:
+            v40_title_renames = {
+                "rule_0187": ("白装 · 升级制基底(法器/盾/头/手/鞋)", "白装 · 顶级防具与副手(法器/盾/头/手/鞋)"),
+                "rule_0206": ("白装 · 选择制基底(衣服/箭袋/热门首饰)", "白装 · 热门胸甲/箭袋/首饰"),
+                "rule_0302": ("魔法 · 升级制基底(法器/盾/头/手/鞋)", "魔法 · 顶级防具与副手(法器/盾/头/手/鞋)"),
+                "rule_0303": ("魔法 · 选择制基底(衣服/箭袋/热门首饰)", "魔法 · 热门胸甲/箭袋/首饰"),
+                "rule_0317": ("升级制基底 T1 (法器/盾/头/手/鞋·好底子)", "防具与副手 T1 (顶级底材·低阶级)"),
+                "rule_0318": ("升级制基底 T2 (法器/盾/头/手/鞋·高阶级)", "防具与副手 T2 (其余底材·高阶级)"),
+                "rule_0319": ("选择制基底 T1 (首饰/箭袋/腰带/衣服·好底子)", "胸甲/箭袋/首饰 T1 (热门底材·低阶级)"),
+                "rule_0320": ("选择制基底 T2 (首饰/箭袋/腰带/衣服·高阶级)", "胸甲/箭袋/首饰 T2 (其余底材·高阶级)"),
+            }
+            if isinstance(rules, list):
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    if rid in v40_title_renames:
+                        old_t, new_t = v40_title_renames[rid]
+                        if str(r.get("title") or "") == old_t:
+                            r["title"] = new_t
+            data["version"] = 40
+            changed = True
+
+        # v41 migration (Purpose-driven gear base naming: 优秀防具底材 / 实用基底底材):
+        if int(data.get("version") or 0) < 41:
+            v41_title_renames = {
+                "rule_0187": (
+                    {"白装 · 升级制基底(法器/盾/头/手/鞋)", "白装 · 顶级防具与副手(法器/盾/头/手/鞋)"},
+                    "白装 · 优秀防具底材(高基础防·做装)",
+                ),
+                "rule_0206": (
+                    {"白装 · 选择制基底(衣服/箭袋/热门首饰)", "白装 · 热门胸甲/箭袋/首饰"},
+                    "白装 · 实用基底底材(特效胸甲/箭袋/首饰)",
+                ),
+                "rule_0302": (
+                    {"魔法 · 升级制基底(法器/盾/头/手/鞋)", "魔法 · 顶级防具与副手(法器/盾/头/手/鞋)"},
+                    "魔法 · 优秀防具底材(高基础防·高阶)",
+                ),
+                "rule_0303": (
+                    {"魔法 · 选择制基底(衣服/箭袋/热门首饰)", "魔法 · 热门胸甲/箭袋/首饰"},
+                    "魔法 · 实用基底底材(特效胸甲/箭袋/首饰)",
+                ),
+                "rule_0317": (
+                    {"升级制基底 T1 (法器/盾/头/手/鞋·好底子)", "防具与副手 T1 (顶级底材·低阶级)"},
+                    "优秀防具底材 T1 (高基础防·易出极品)",
+                ),
+                "rule_0318": (
+                    {"升级制基底 T2 (法器/盾/头/手/鞋·高阶级)", "防具与副手 T2 (其余底材·高阶级)"},
+                    "普通防具底材 T2 (其余防具·靠高阶级)",
+                ),
+                "rule_0319": (
+                    {"选择制基底 T1 (首饰/箭袋/腰带/衣服·好底子)", "胸甲/箭袋/首饰 T1 (热门底材·低阶级)"},
+                    "实用基底底材 T1 (热门特效·易出极品)",
+                ),
+                "rule_0320": (
+                    {"选择制基底 T2 (首饰/箭袋/腰带/衣服·高阶级)", "胸甲/箭袋/首饰 T2 (其余底材·高阶级)"},
+                    "普通基底底材 T2 (其余首饰/胸甲·靠高阶级)",
+                ),
+            }
+            if isinstance(rules, list):
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    if rid in v41_title_renames:
+                        old_set, new_t = v41_title_renames[rid]
+                        if str(r.get("title") or "") in old_set:
+                            r["title"] = new_t
+            data["version"] = 41
+            changed = True
+
+        # v42 migration (Clean, non-misleading gear titles: remove 易出极品 & 低阶级/高阶级 confusion):
+        if int(data.get("version") or 0) < 42:
+            v42_title_renames = {
+                "rule_0187": (
+                    {"白装 · 升级制基底(法器/盾/头/手/鞋)", "白装 · 顶级防具与副手(法器/盾/头/手/鞋)", "白装 · 优秀防具底材(高基础防·做装)"},
+                    "白装 · 优秀防具底材(高基础防)",
+                ),
+                "rule_0206": (
+                    {"白装 · 选择制基底(衣服/箭袋/热门首饰)", "白装 · 热门胸甲/箭袋/首饰", "白装 · 实用基底底材(特效胸甲/箭袋/首饰)"},
+                    "白装 · 实用基底底材(胸甲/箭袋/首饰)",
+                ),
+                "rule_0302": (
+                    {"魔法 · 升级制基底(法器/盾/头/手/鞋)", "魔法 · 顶级防具与副手(法器/盾/头/手/鞋)", "魔法 · 优秀防具底材(高基础防·高阶)"},
+                    "魔法 · 优秀防具底材(高基础防)",
+                ),
+                "rule_0303": (
+                    {"魔法 · 选择制基底(衣服/箭袋/热门首饰)", "魔法 · 热门胸甲/箭袋/首饰", "魔法 · 实用基底底材(特效胸甲/箭袋/首饰)"},
+                    "魔法 · 实用基底底材(胸甲/箭袋/首饰)",
+                ),
+                "rule_0311": ({"军用武器 T1 (好底子·低阶级)"}, "军用武器 · 优秀底材"),
+                "rule_0312": ({"军用武器 T2 (其余底子·高阶级)"}, "军用武器 · 其余底材"),
+                "rule_0313": ({"法系武器 T1 (好底子·低阶级)"}, "法系武器 · 优秀底材"),
+                "rule_0314": ({"法系武器 T2 (其余底子·高阶级)"}, "法系武器 · 其余底材"),
+                "rule_0315": ({"权杖 T1 (好底子·低阶级)"}, "权杖 · 优秀底材"),
+                "rule_0316": ({"权杖 T2 (其余底子·高阶级)"}, "权杖 · 其余底材"),
+                "rule_0317": (
+                    {"升级制基底 T1 (法器/盾/头/手/鞋·好底子)", "防具与副手 T1 (顶级底材·低阶级)", "优秀防具底材 T1 (高基础防·易出极品)"},
+                    "防具与副手 · 优秀底材",
+                ),
+                "rule_0318": (
+                    {"升级制基底 T2 (法器/盾/头/手/鞋·高阶级)", "防具与副手 T2 (其余底材·高阶级)", "普通防具底材 T2 (其余防具·靠高阶级)"},
+                    "防具与副手 · 其余底材",
+                ),
+                "rule_0319": (
+                    {"选择制基底 T1 (首饰/箭袋/腰带/衣服·好底子)", "胸甲/箭袋/首饰 T1 (热门底材·低阶级)", "实用基底底材 T1 (热门特效·易出极品)"},
+                    "胸甲/箭袋/首饰 · 实用底材",
+                ),
+                "rule_0320": (
+                    {"选择制基底 T2 (首饰/箭袋/腰带/衣服·高阶级)", "胸甲/箭袋/首饰 T2 (其余底材·高阶级)", "普通基底底材 T2 (其余首饰/胸甲·靠高阶级)"},
+                    "胸甲/箭袋/首饰 · 其余底材",
+                ),
+            }
+            if isinstance(rules, list):
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    if rid in v42_title_renames:
+                        old_set, new_t = v42_title_renames[rid]
+                        if str(r.get("title") or "") in old_set:
+                            r["title"] = new_t
+            data["version"] = 42
+            changed = True
+
+        # v43 migration (Belt bases in white/magic choice rules + dedicated leveling rare quality salvage rule):
+        # 1) Add Heavy Belt & Utility Belt to rule_0206 (white) and rule_0303 (magic) so they match rule_0319 (rare).
+        # 2) Strip non-salvagable jewelry/quivers (Quivers/Amulets/Rings/Belts) from rule_0220 & rule_0223.
+        # 3) Insert rule_0322 (品质装备(稀有·换品质材料)) right before rule_0220 in 开荒装备.
+        if int(data.get("version") or 0) < 43:
+            if isinstance(rules, list):
+                non_salvage_cls = {"Quivers", "Amulets", "Rings", "Belts"}
+                has_0322 = any(isinstance(r, dict) and str(r.get("id") or "") == "rule_0322" for r in rules)
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    has_custom_conds = bool(r.get("condition_rows") or r.get("stage_condition_rows"))
+                    if rid in ("rule_0206", "rule_0303") and not has_custom_conds:
+                        bts = list(r.get("base_types") or [])
+                        for belt_bt in ("Heavy Belt", "Utility Belt"):
+                            if belt_bt not in bts:
+                                bts.append(belt_bt)
+                        r["base_types"] = bts
+                    elif rid in ("rule_0220", "rule_0223") and not has_custom_conds:
+                        cls_list = [c for c in (r.get("classes") or []) if c not in non_salvage_cls]
+                        if cls_list:
+                            r["classes"] = cls_list
+                if not has_0322:
+                    tpl_0322 = None
+                    try:
+                        tpl_rules = self.load_default_rules()
+                        for tr in tpl_rules:
+                            if isinstance(tr, dict) and str(tr.get("id") or "") == "rule_0322":
+                                tpl_0322 = copy.deepcopy(tr)
+                                break
+                    except Exception:
+                        tpl_0322 = None
+                    if tpl_0322:
+                        insert_idx = next(
+                            (i for i, r in enumerate(rules) if isinstance(r, dict) and str(r.get("id") or "") == "rule_0220"),
+                            next(
+                                (i for i, r in enumerate(rules) if isinstance(r, dict) and r.get("section") == "开荒装备"),
+                                len(rules),
+                            ),
+                        )
+                        rules.insert(insert_idx, tpl_0322)
+                        for idx_o, r in enumerate(rules):
+                            if isinstance(r, dict):
+                                r["order"] = idx_o
+            data["version"] = 43
+            changed = True
+
+        # v44 migration (White-base rules switch to classic translucent transparent background with distinct text & border):
+        if int(data.get("version") or 0) < 44:
+            from .color_scheme import _STYLES as _CS_STYLES
+
+            v44_white_targets = {
+                "rule_0191": ("white_chance", {"248 242 224 248", "54 48 34 248", "48 44 34 244"}),
+                "rule_0192": ("white_gloves75", {"242 246 252 246", "28 54 48 246", "18 76 54 246"}),
+                "rule_0186": ("white_weapon", {"252 252 255 250", "22 62 50 246", "18 76 54 246"}),
+                "rule_0187": ("white_upgrade", {"244 246 250 248", "24 58 46 244", "18 76 54 246"}),
+                "rule_0206": ("white_choice", {"250 247 240 248", "30 58 42 244", "14 14 18 215"}),
+                "rule_0205": ("white_jewelry82", {"255 255 255 252", "32 46 58 242", "18 76 54 246"}),
+                "rule_0209": ("white_res_ring", {"228 232 238 236", "20 40 36 232", "14 14 18 215"}),
+            }
+            if isinstance(rules, list):
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    if rid in v44_white_targets:
+                        sk_name, old_bgs = v44_white_targets[rid]
+                        if str(r.get("background_color") or "") in old_bgs:
+                            st_spec = _CS_STYLES.get(sk_name) or {}
+                            for field in ("text_color", "border_color", "background_color", "minimap_size", "minimap_color", "minimap_shape", "play_effect"):
+                                if field in st_spec:
+                                    r[field] = st_spec[field]
+            data["version"] = 44
+            changed = True
+
+        # v45 migration (White-base rules keep transparent dark bg with pure white/silver-white text & borders):
+        if int(data.get("version") or 0) < 45:
+            from .color_scheme import _STYLES as _CS_STYLES
+
+            v45_white_targets = {
+                "rule_0191": ("white_chance", {"0 0 0 160", "248 242 224 248", "54 48 34 248", "48 44 34 244"}),
+                "rule_0192": ("white_gloves75", {"0 0 0 160", "242 246 252 246", "28 54 48 246", "18 76 54 246"}),
+                "rule_0186": ("white_weapon", {"0 0 0 160", "252 252 255 250", "22 62 50 246", "18 76 54 246"}),
+                "rule_0187": ("white_upgrade", {"0 0 0 155", "244 246 250 248", "24 58 46 244", "18 76 54 246"}),
+                "rule_0206": ("white_choice", {"0 0 0 155", "250 247 240 248", "30 58 42 244", "14 14 18 215"}),
+                "rule_0205": ("white_jewelry82", {"0 0 0 160", "255 255 255 252", "32 46 58 242", "18 76 54 246"}),
+                "rule_0209": ("white_res_ring", {"0 0 0 140", "228 232 238 236", "20 40 36 232", "14 14 18 215"}),
+            }
+            if isinstance(rules, list):
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    if rid in v45_white_targets:
+                        sk_name, old_bgs = v45_white_targets[rid]
+                        if str(r.get("background_color") or "") in old_bgs:
+                            st_spec = _CS_STYLES.get(sk_name) or {}
+                            for field in ("text_color", "border_color", "background_color", "minimap_size", "minimap_color", "minimap_shape", "play_effect"):
+                                if field in st_spec:
+                                    r[field] = st_spec[field]
+            data["version"] = 45
+            changed = True
+
+        # v46 migration (Relax Late-stage equipment ItemLevel thresholds so T11-T15 ilvl 78-80 top bases like Ancestral Tiara show):
+        # - White top bases (rule_0186/0187/0206): campaign/endgame/late 81+ -> 78+ (speed/mf/price_only stay 82+).
+        # - White high-iLvl jewelry (rule_0205): campaign/endgame/late 82+ -> 80+ (speed/mf/price_only stay 82+).
+        # - Magic top bases (rule_0301/0302/0303): late 80+ -> 78+.
+        # - Magic high-tier (rule_0217) & Rare bases (rule_0311..0320): late 78+ -> 75+.
+        if int(data.get("version") or 0) < 46:
+            if isinstance(rules, list):
+                def _replace_ilvl(conds: list[str], old_lvl: int, new_lvl: int) -> list[str]:
+                    old_tok = f"ItemLevel >= {old_lvl}"
+                    new_tok = f"ItemLevel >= {new_lvl}"
+                    return [new_tok if str(c).strip() == old_tok else c for c in conds]
+
+                rare_and_high_magic = {
+                    "rule_0217", "rule_0311", "rule_0312", "rule_0313", "rule_0314",
+                    "rule_0315", "rule_0316", "rule_0317", "rule_0318", "rule_0319", "rule_0320",
+                }
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    has_custom_conds = bool(r.get("condition_rows") or r.get("stage_condition_rows"))
+                    if has_custom_conds:
+                        continue
+                    sc = r.get("stage_conditions")
+                    if rid in ("rule_0186", "rule_0187", "rule_0206"):
+                        r["extra_conditions"] = _replace_ilvl(list(r.get("extra_conditions") or []), 81, 78)
+                        if isinstance(sc, dict):
+                            for sk in ("endgame", "late"):
+                                if isinstance(sc.get(sk), list):
+                                    sc[sk] = _replace_ilvl(sc[sk], 81, 78)
+                    elif rid == "rule_0205":
+                        if str(r.get("title") or "") == "白装 · 高物等首饰(82+)":
+                            r["title"] = "白装 · 高物等首饰"
+                        r["extra_conditions"] = _replace_ilvl(list(r.get("extra_conditions") or []), 82, 80)
+                        if not isinstance(sc, dict) or not sc:
+                            r["stage_conditions"] = {
+                                "endgame": ["Rarity Normal", "Corrupted False", "ItemLevel >= 80"],
+                                "late": ["Rarity Normal", "Corrupted False", "ItemLevel >= 80"],
+                                "speed": ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"],
+                                "mf": ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"],
+                                "price_only": ["Rarity Normal", "Corrupted False", "ItemLevel >= 82"],
+                            }
+                    elif rid in ("rule_0301", "rule_0302", "rule_0303"):
+                        if isinstance(sc, dict) and isinstance(sc.get("late"), list):
+                            sc["late"] = _replace_ilvl(sc["late"], 80, 78)
+                    elif rid in rare_and_high_magic:
+                        if isinstance(sc, dict) and isinstance(sc.get("late"), list):
+                            sc["late"] = _replace_ilvl(sc["late"], 78, 75)
+            data["version"] = 46
+            changed = True
+
+        # v47 migration (Stage-aware weapon base cleanup: move 6 superseded mid-tier martial weapons into campaign/endgame transition rule_0323 and add Fanatic Bow / Akoyan Spear):
+        if int(data.get("version") or 0) < 47:
+            if isinstance(rules, list):
+                mid_tier_martial = {"Tribal Bow", "Greatbow", "Seaglass Spear", "Helix Spear", "Morning Star", "Giant Maul"}
+                top_additions = ("Fanatic Bow", "Akoyan Spear")
+                has_0323 = any(isinstance(r, dict) and str(r.get("id") or "") == "rule_0323" for r in rules)
+                for r in rules:
+                    if not isinstance(r, dict):
+                        continue
+                    rid = str(r.get("id") or "")
+                    has_custom_conds = bool(r.get("condition_rows") or r.get("stage_condition_rows"))
+                    if rid in ("rule_0186", "rule_0301", "rule_0311") and not has_custom_conds:
+                        bts = [b for b in (r.get("base_types") or []) if b not in mid_tier_martial]
+                        for add_bt in top_additions:
+                            if add_bt not in bts:
+                                bts.append(add_bt)
+                        r["base_types"] = bts
+                if not has_0323:
+                    tpl_0323 = None
+                    try:
+                        for tr in self.load_default_rules():
+                            if isinstance(tr, dict) and str(tr.get("id") or "") == "rule_0323":
+                                tpl_0323 = copy.deepcopy(tr)
+                                break
+                    except Exception:
+                        tpl_0323 = None
+                    if tpl_0323:
+                        idx_186 = next(
+                            (i for i, r in enumerate(rules) if isinstance(r, dict) and str(r.get("id") or "") == "rule_0186"),
+                            -1,
+                        )
+                        insert_idx = (idx_186 + 1) if idx_186 >= 0 else next(
+                            (i for i, r in enumerate(rules) if isinstance(r, dict) and r.get("section") == "白装底材"),
+                            len(rules),
+                        )
+                        rules.insert(insert_idx, tpl_0323)
+                        for idx_o, r in enumerate(rules):
+                            if isinstance(r, dict):
+                                r["order"] = idx_o
+            data["version"] = 47
+            changed = True
+
+        # v48 migration (Fix 2 gear Hide-before-Show shadowing orders + sync Late stage description):
+        # 1) Move rule_0191 (机会石底材) & rule_0192 (武圣手套) after rule_0205 (白装·高物等首饰) so Hide in MF never swallows 82+ belts.
+        # 2) Move rule_0217 (魔法·高阶级通用蓝装) before rule_0210 (魔法·抗性戒指) so Hide in Speed/MF never swallows T4/T5 magic resistance rings.
+        # 3) Refresh untouched Late stage description_zh / description_en to match v46 relaxed ilvl thresholds.
+        if int(data.get("version") or 0) < 48:
+            if isinstance(rules, list):
+                def _move_rule_after(rlist: list[dict[str, Any]], move_ids: list[str], anchor_id: str) -> None:
+                    by_i = {str(r.get("id") or ""): i for i, r in enumerate(rlist) if isinstance(r, dict)}
+                    if anchor_id not in by_i:
+                        return
+                    extracted: list[dict[str, Any]] = []
+                    for mid in move_ids:
+                        idx_m = next((i for i, r in enumerate(rlist) if isinstance(r, dict) and str(r.get("id") or "") == mid), -1)
+                        idx_a = next((i for i, r in enumerate(rlist) if isinstance(r, dict) and str(r.get("id") or "") == anchor_id), -1)
+                        if idx_m >= 0 and idx_a >= 0 and idx_m < idx_a:
+                            extracted.append(rlist.pop(idx_m))
+                    if extracted:
+                        idx_a = next((i for i, r in enumerate(rlist) if isinstance(r, dict) and str(r.get("id") or "") == anchor_id), len(rlist) - 1)
+                        for offset, item in enumerate(extracted, 1):
+                            rlist.insert(idx_a + offset, item)
+
+                def _move_rule_before(rlist: list[dict[str, Any]], move_id: str, anchor_id: str) -> None:
+                    idx_m = next((i for i, r in enumerate(rlist) if isinstance(r, dict) and str(r.get("id") or "") == move_id), -1)
+                    idx_a = next((i for i, r in enumerate(rlist) if isinstance(r, dict) and str(r.get("id") or "") == anchor_id), -1)
+                    if idx_m >= 0 and idx_a >= 0 and idx_m > idx_a:
+                        item = rlist.pop(idx_m)
+                        rlist.insert(idx_a, item)
+
+                _move_rule_after(rules, ["rule_0191", "rule_0192"], "rule_0205")
+                _move_rule_before(rules, "rule_0217", "rule_0210")
+                for idx_o, r in enumerate(rules):
+                    if isinstance(r, dict):
+                        r["order"] = idx_o
+
+            for st_obj in data.get("stages") or []:
+                if isinstance(st_obj, dict) and st_obj.get("id") == "late":
+                    if "物等80+" in str(st_obj.get("description_zh") or ""):
+                        st_obj["description_zh"] = "中后期进阶刷图阶段：实时隐藏低于 0.5E 的杂物材料，白/蓝顶级底材 78+、稀有装备 75+、药剂品质 15%+，保留核心功能通货。"
+                    if "ilvl 80+" in str(st_obj.get("description_en") or ""):
+                        st_obj["description_en"] = "Late-game progression: live-hides materials below 0.5E, sets top white/magic bases to ilvl 78+, rare gear 75+, flask quality 15%+, keeping core orbs."
+            data["version"] = 48
+            changed = True
+
+        # Non-destructive built-in note sync: refresh untouched legacy built-in wording
+        # (such as positional "上方/上一条/上面/位于最底部" or base/item count phrases) while preserving user custom notes.
+        if isinstance(rules, list):
+            stale_note_markers = (
+                "上方",
+                "上一条",
+                "上面",
+                "位于最底部",
+                "优先于常规传奇底材定价",
+                "独立保显",
+                "优先保留",
+                "优先处理",
+                "接管隐藏",
+                "交给通货价格门槛管",
+                "除「通货与材料",
+                "未切割的技能、精魂与辅助宝石在",
+                "按市价升级样式",
+                "其余类型的传奇先驱石板",
+                "其他较大尺寸的常规圣物",
+                "等 26 类",
+                "等 13 大类",
+                "等 13 类",
+                "等 9 类",
+                "等 10 类",
+                "全 14 类",
+                "等 53 种",
+                "等 36 种",
+                "等 27 种",
+                "共 27 种",
+                "等 22 种",
+                "共 19 种",
+                "等 17 种",
+                "等 16 种",
+                "等 11 种",
+                "等 8 种",
+                "等 7 种",
+                "等 6 种",
+                "等 5 种",
+                "这 5 种",
+                "等 4 种",
+                "这 3 种",
+                "这 2 种",
+                "20 级以下的普通秘术溶剂",
+                "速刷/打宝 15%+",
+                "（打宝 83+）",
+                "（速刷 T3+、打宝 82+ 且 T5+）",
+                "打宝阶段隐藏小堆",
+                "其余低价值裂隙孕育赠礼默认隐藏",
+                "已雕刻的成品技能/辅助宝石；剧情到速刷显示，打宝阶段隐藏。",
+                "全局安全防漏规则：",
+                "开启阶段会自动套上粉红底色",
+                "82 物等以上的终极生命/魔力药剂底材（剧情到后期含蓝白装",
+                "带品质的药剂（剧情/异界 5%+、后期 10%+、速刷 15%+）",
+                "剧情 50+、异界 65+、后期 80+",
+                "剧情 50+、异界 65+、后期 75+",
+                "按阶段提高物等至速刷/打宝 82+",
+                "全品类未鉴定高阶级（T2~T5）魔法蓝装",
+                "按阶段收紧物等与未鉴定阶级（速刷 81+ T3+、打宝 82+ T3+）",
+                "按阶段要求较低未鉴定阶级（剧情 T1+、异界/后期 T2+",
+                "需要较高未鉴定阶级才显示（剧情 T2+、异界 T3+",
+                "需要高未鉴定阶级才显示（剧情 T2+、异界 T3+",
+                "带品质的常规魔法蓝装（剧情 5%+、异界 10%+、后期 15%+）",
+                "带品质的常规普通白装（剧情 5%+、异界 10%+、后期 15%+）",
+                "升级制防具与副手",
+                "选择制基底",
+                "升级制顶级底材",
+                "选择制顶级底材",
+                "升级制防具稀有装",
+                "常规法器、盾牌、头盔、手套、鞋子底材稀有装，按阶段要求较高物等与未鉴定阶级",
+                "常规项链、戒指、腰带、箭袋、胸甲底材稀有装，按阶段要求较高物等与未鉴定阶级",
+                "这类部位按等级一路换代升级",
+                "不同底材各有专属基底效果",
+                "按等级换代升级，只挑各防御体系",
+                "按流派基底效果挑选热门底材",
+                "按等级换代升级，本条筛选各防御体系",
+                "非最高阶的其余常规底材稀有装",
+                "这类按基底词缀效果挑选的热门稀有装",
+                "其余常规底材稀有装，需要更高物等与未鉴定阶级",
+                "【优秀防具底材 T1】",
+                "【普通防具底材 T2】",
+                "【实用基底底材 T1】",
+                "【普通基底底材 T2】",
+                "好底子军用武器稀有装，按阶段同步要求",
+                "常规军用武器底材稀有装，按阶段要求较高物等",
+                "好底子法系武器稀有装，按阶段同步要求",
+                "常规法杖与长杖底材稀有装，按阶段要求较高物等",
+                "好底子权杖稀有装，按阶段同步要求",
+                "常规权杖底材稀有装，按阶段要求较高物等",
+                "涵盖胸甲、箭袋、项链、戒指中自带强力固有特效的热门底材",
+                "胸甲、箭袋、星辉/日曜/帝金首饰等自带热门固有特效的未腐化魔法蓝装",
+                "剧情到后期 81+",
+                "82 物等以上、未腐化的白色普通项链和戒指",
+                "后期 80+ T2+",
+                "后期 78+ T2+",
+                "后期 78+ T3+",
+                "双子弓、决斗法杖、圣地权杖等热门未腐化高物等白色武器底材",
+                "后期 78+ T4+",
+            )
+            for r in rules:
+                if not isinstance(r, dict):
+                    continue
+                rid = str(r.get("id") or "")
+                if rid == "rule_0230" and r.get("price_mode") != "fixed_show":
+                    r["price_mode"] = "fixed_show"
+                    sa_230 = r.get("stage_actions")
+                    if isinstance(sa_230, dict):
+                        for k in list(sa_230.keys()):
+                            sa_230[k] = "Show"
+                    changed = True
+                fresh_note = BUILTIN_RULE_NOTES.get(rid)
+                if not fresh_note:
+                    continue
+                cur_note = str(r.get("note") or "").strip()
+                if not cur_note or any(m in cur_note for m in stale_note_markers):
+                    if cur_note != fresh_note:
+                        r["note"] = fresh_note
+                        changed = True
+
+        if changed and int(data.get("version") or 0) < 48:
+            data["version"] = 48
         return changed
 
     def load_config(self) -> dict[str, Any]:
@@ -1370,6 +2462,31 @@ class KaKaStorage:
                     if ordered_cats and data.get("categories") != ordered_cats:
                         data["categories"] = ordered_cats
                         repaired = True
+
+                    # 4. Keep cached unique_items clean (exclude Verisium Anvil Runemastered/Runeforged duplicates
+                    #    and keep Belts cleanly grouped under "腰带").
+                    u_items = data.get("unique_items")
+                    if isinstance(u_items, list) and u_items:
+                        from .uniques import ANVIL_UPGRADED_BASE_PREFIXES, classify_unique_group
+
+                        cleaned_u = []
+                        u_changed = False
+                        for urow in u_items:
+                            if not isinstance(urow, dict):
+                                continue
+                            b_en = str(urow.get("base_en") or "").strip()
+                            if b_en.lower().startswith(ANVIL_UPGRADED_BASE_PREFIXES):
+                                u_changed = True
+                                continue
+                            norm_u_grp = classify_unique_group(str(urow.get("cls") or ""), str(urow.get("group") or ""))
+                            if norm_u_grp and urow.get("group") != norm_u_grp:
+                                urow["group"] = norm_u_grp
+                                u_changed = True
+                            cleaned_u.append(urow)
+                        if u_changed:
+                            data["unique_items"] = cleaned_u
+                            repaired = True
+
                     if repaired:
                         try:
                             self.save_price_cache(data)

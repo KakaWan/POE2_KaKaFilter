@@ -518,6 +518,30 @@ def parse_cn_trade2_static_exchange(
                         "item_name": f"秘术溶剂（等级{lvl}）",
                     }
                 )
+
+    # Ensure special high-tier Verisium variants (formerly in rule_0127) are managed cleanly in 先祖秘藏
+    ver_template = next(
+        (x for x in out if str(x.get("engname") or "") in ("Liquid Verisium", "Exceptional Verisium")),
+        None,
+    )
+    if ver_template is not None:
+        for v_eng, v_zh in (
+            ("Mutated Verisium", "突变维金"),
+            ("Corrupted Verisium", "腐化维金"),
+            ("Founders Verisium", "先驱维金"),
+        ):
+            if v_eng not in seen_eng:
+                seen_eng.add(v_eng)
+                out.append(
+                    {
+                        **ver_template,
+                        "id": v_eng,
+                        "engname": v_eng,
+                        "raw_engname": v_eng,
+                        "item_name": v_zh,
+                        "category": "先祖秘藏",
+                    }
+                )
     return out
 
 

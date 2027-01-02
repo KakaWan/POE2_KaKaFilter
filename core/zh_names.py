@@ -32,6 +32,9 @@ EXACT_ZH_NAMES: dict[str, str] = {
     # Forgemarks & Verisium
     "Bloodstone of Sevira": "塞维拉血石",
     "Liquid Verisium": "液态维金",
+    "Mutated Verisium": "突变维金",
+    "Corrupted Verisium": "腐化维金",
+    "Founders Verisium": "先驱维金",
     # Breach Wombgifts
     "Lavish Wombgift": "丰裕孕育赠礼",
     "Ornate Wombgift": "华丽孕育赠礼",

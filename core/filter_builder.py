@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+import os
 import pathlib
 import re
 import shutil
+import tempfile
 import time
 from collections import defaultdict
 from typing import Any
@@ -19,6 +21,7 @@ from .models import (
     BRAND_NAME_EN,
     BRAND_NAME_ZH,
     CATEGORY_DEFAULT_SOUNDS,
+    DEFAULT_UNIQUE_TIERS,
     KNOWN_ITEM_SOUNDS,
     SOUND_DIR_NAME,
     SUPPORTED_AUDIO_EXTENSIONS,
@@ -28,16 +31,13 @@ from .models import (
     infer_voice_category,
 )
 from .tablets import is_valid_poe_mod_name
+from .uniques import (
+    LEGACY_TIER_TO_UNIQUE_TIER,
+    NON_TABLET_UNIQUE_CLASSES,
+    pick_unique_default_sound,
+)
 
 _TRIVIAL_STACK1_RE = re.compile(r"^StackSize\s*>=\s*1$", re.IGNORECASE)
-_SYNTHETIC_LEVEL_GEM_RE = re.compile(
-    r"^Uncut\s+(?:Skill|Spirit|Support)\s+Gem\s*\(Level\s+\d+\)$",
-    re.IGNORECASE,
-)
-_SYNTHETIC_LEVEL_FLUX_RE = re.compile(
-    r"^Thaumaturgic\s+Flux\s*\(Level\s+(?:[1-9]|1\d)\)$",
-    re.IGNORECASE,
-)
 _RARITY_ORDER = ("Normal", "Magic", "Rare", "Unique")
 _RARITY_OP_RE = re.compile(r"^Rarity\s*(>=|<=|==|=|>|<)\s*(Normal|Magic|Rare|Unique)$", re.IGNORECASE)
 _NUMERIC_COND_KEYS = {
@@ -945,6 +945,225 @@ def _build_tablet_section_blocks(
     return blocks, rule_count
 
 
+def _build_unique_section_blocks(
+    stage: dict[str, Any],
+    config: dict[str, Any],
+    price_snapshot: dict[str, Any] | None,
+    sorted_tiers: list[dict[str, Any]],
+    tier_by_id: dict[str, dict[str, Any]],
+    tier_rank: dict[str, int],
+    divine_rate: float | None,
+    chaos_rate: float | None,
+    min_cutoff_e: float,
+    hide_below_min: bool,
+    is_strict_price: bool,
+    sound_prefix: str = SOUND_DIR_NAME,
+    available_sounds: set[str] | None = None,
+) -> tuple[list[str], int, int]:
+    """Generate POE2 Unique equipment filter blocks grouped by BaseType using unified stage cutoffs + unique_overrides.
+
+    Emitted immediately AFTER the 「高价传奇」 special-condition rules (双瓦/瓦尔/卡兰德之触/三孔/两孔传奇)
+    so special variants always win first while normal Unique BaseTypes follow live prices & per-item overrides.
+    """
+    unique_items: list[dict[str, Any]] = (price_snapshot or {}).get("unique_items") or []
+    raw_u_tiers: list[dict[str, Any]] = config.get("unique_tiers") or DEFAULT_UNIQUE_TIERS
+    u_sorted_tiers = _sort_tiers_descending(raw_u_tiers, divine_rate, chaos_rate)
+    if not unique_items or not u_sorted_tiers:
+        return [], 0, 0
+
+    u_tier_by_id = {t["id"]: t for t in u_sorted_tiers}
+    u_tier_rank = {t["id"]: idx for idx, t in enumerate(u_sorted_tiers)}
+
+    def _lookup_u_tier(tid: str) -> dict[str, Any] | None:
+        if not tid:
+            return None
+        if tid in u_tier_by_id:
+            return u_tier_by_id[tid]
+        mapped = LEGACY_TIER_TO_UNIQUE_TIER.get(tid)
+        if mapped and mapped in u_tier_by_id:
+            return u_tier_by_id[mapped]
+        return None
+
+    stage_id = str(stage.get("id") or "")
+    unique_overrides: dict[str, dict[str, Any]] = config.get("unique_overrides") or {}
+
+    grouped_show: dict[tuple[Any, ...], list[tuple[dict[str, Any], dict[str, Any]]]] = defaultdict(list)
+    hidden_entries: list[dict[str, Any]] = []
+    shown_count = 0
+    hidden_count = 0
+
+    for entry in unique_items:
+        if not isinstance(entry, dict):
+            continue
+        base_en = str(entry.get("base_en") or "").strip()
+        if not base_en or str(entry.get("cls") or "").strip().lower() in ("tablet", "tablets"):
+            continue
+        ov = unique_overrides.get(base_en) or {}
+        ov_mode = str(ov.get("mode") or "auto")
+
+        pe = entry.get("price_e")
+        pd = entry.get("price_d")
+        eff_e: float | None = None
+        if pe is not None:
+            eff_e = float(pe)
+        elif pd is not None:
+            eff_e = _to_exalted(float(pd), "d", divine_rate, chaos_rate)
+
+        fb_tid = str(entry.get("fallback_tier_id") or "utier_low")
+        fb_norm = LEGACY_TIER_TO_UNIQUE_TIER.get(fb_tid, fb_tid)
+
+        # 1. Decide Show vs Hide obeying unified stage cutoff + per-item stage locks
+        if is_strict_price:
+            if eff_e is not None:
+                is_shown = not (hide_below_min and min_cutoff_e > 0.0 and eff_e < min_cutoff_e)
+            else:
+                # Unpriced chase/boss uniques stay protected; unpriced low-tier uniques hide under cutoff
+                is_shown = (not hide_below_min or min_cutoff_e <= 0.0) or fb_norm in (
+                    "utier_d30",
+                    "utier_d10",
+                    "utier_d1",
+                )
+        else:
+            if ov_mode == "fixed_hide":
+                is_shown = False
+            elif ov_mode in ("fixed_show", "pin_tier"):
+                is_shown = True
+            elif ov_mode == "stage_select" and isinstance(ov.get("stages"), dict) and stage_id in ov["stages"]:
+                is_shown = bool(ov["stages"][stage_id])
+            elif eff_e is not None:
+                is_shown = not (hide_below_min and min_cutoff_e > 0.0 and eff_e < min_cutoff_e)
+            else:
+                def_stages = entry.get("default_stages") or {}
+                is_shown = bool(def_stages.get(stage_id, not (hide_below_min and min_cutoff_e > 0.0)))
+
+        if not is_shown:
+            hidden_entries.append(entry)
+            hidden_count += 1
+            continue
+
+        # 2. Resolve effective Unique Tier (live price or fallback tier, lifted by floor/pin tier if configured)
+        if eff_e is not None:
+            auto_tier = resolve_item_tier(entry, u_sorted_tiers, divine_rate, chaos_rate) or u_sorted_tiers[-1]
+        else:
+            auto_tier = _lookup_u_tier(fb_tid) or u_sorted_tiers[-1]
+
+        floor_tid = str(ov.get("min_tier_id") or ov.get("tier_id") or "").strip()
+        floor_tier = _lookup_u_tier(floor_tid) if floor_tid else None
+        if ov_mode == "pin_tier" and floor_tier is not None and not is_strict_price:
+            tier = floor_tier
+        elif floor_tier is not None and not is_strict_price:
+            auto_idx = u_tier_rank.get(auto_tier.get("id", ""), len(u_sorted_tiers))
+            floor_idx = u_tier_rank.get(floor_tier.get("id", ""), len(u_sorted_tiers))
+            tier = floor_tier if floor_idx < auto_idx else auto_tier
+        else:
+            tier = auto_tier
+
+        t_idx = u_tier_rank.get(tier["id"], len(u_sorted_tiers) - 1)
+        default_vol = int(tier.get("sound_volume") or 300) or 300
+
+        # 3. Resolve Sound (per-item custom/none -> tier mode -> automatic Unique voice, NEVER silent by default!)
+        ov_sm = str(ov.get("sound_mode") or "auto").lower()
+        if ov_sm == "none" and not is_strict_price:
+            sf, sv = "", 0
+        elif ov_sm == "custom" and not is_strict_price:
+            sf = normalize_sound_filename(str(ov.get("sound_file") or ""))
+            sv = int(ov.get("sound_volume") or default_vol) if sf else 0
+        else:
+            tier_sm = str(tier.get("sound_mode") or "keep").lower()
+            if tier_sm == "none":
+                sf, sv = "", 0
+            elif tier_sm == "custom":
+                sf = normalize_sound_filename(str(tier.get("sound_file") or ""))
+                sv = default_vol if sf else 0
+            else:
+                sf, sv = pick_unique_default_sound(entry, tier, t_idx, available_sounds=available_sounds)
+
+        # 4. Resolve Minimap & Style
+        eff_style = _apply_market_item_minimap(dict(tier), None if is_strict_price else ov)
+        eff_style["sound_file"] = sf
+        eff_style["sound_volume"] = sv
+        mm_size = "" if eff_style.get("minimap_size") is None else str(eff_style.get("minimap_size"))
+        mm_color = str(eff_style.get("minimap_color") or "") if mm_size else ""
+        mm_shape = str(eff_style.get("minimap_shape") or "") if mm_size else ""
+        play_eff = str(eff_style.get("play_effect") or "")
+
+        gkey = (tier["id"], sf, sv, mm_size, mm_color, mm_shape, play_eff)
+        grouped_show[gkey].append((entry, eff_style))
+        shown_count += 1
+
+    blocks: list[str] = []
+    for tier in u_sorted_tiers:
+        tid = tier["id"]
+        matching_keys = [k for k in grouped_show.keys() if k[0] == tid]
+        matching_keys.sort(key=lambda k: (k[1], k[3], k[4], k[5]))
+        for key in matching_keys:
+            bucket = grouped_show[key]
+            bucket.sort(key=lambda pair: (-(pair[0].get("price_e") or -1.0), pair[0]["base_en"]))
+            for i in range(0, len(bucket), 25):
+                chunk = bucket[i : i + 25]
+                sample = "、".join(
+                    f"{e.get('top_unique_zh') or e.get('base_zh') or e['base_en']}({_format_price_label(e)})"
+                    if e.get("price_e") is not None
+                    else f"{e.get('top_unique_zh') or e.get('base_zh') or e['base_en']}"
+                    for e, _ in chunk[:4]
+                )
+                if len(chunk) > 4:
+                    sample += f" 等{len(chunk)}底材"
+                blocks.append(
+                    format_rule_block(
+                        action="Show",
+                        title=f"[暗金:{tier['name_zh']}] {sample}",
+                        base_types=[e["base_en"] for e, _ in chunk],
+                        base_type_exact=True,
+                        extra_conditions=["Rarity == Unique"],
+                        style=chunk[0][1],
+                        sound_prefix=sound_prefix,
+                        available_sounds=available_sounds,
+                    )
+                )
+
+    if hidden_entries:
+        hidden_entries.sort(key=lambda e: e["base_en"])
+        hide_tag = "[暗金纯价格隐藏]" if is_strict_price else "[暗金隐藏]"
+        for i in range(0, len(hidden_entries), 30):
+            chunk = hidden_entries[i : i + 30]
+            blocks.append(
+                format_rule_block(
+                    action="Hide",
+                    title=f"{hide_tag} 批次 {i // 30 + 1} ({len(chunk)}底材)",
+                    base_types=[e["base_en"] for e in chunk],
+                    base_type_exact=True,
+                    extra_conditions=["Rarity == Unique"],
+                    style={
+                        "text_color": "175 96 37",
+                        "background_color": "0 0 0 180",
+                        "font_size": 24,
+                        "disable_drop_sound": True,
+                    },
+                )
+            )
+
+    # Safe non-tablet Unique catch-all so newly patched uncatalogued Uniques NEVER get missed
+    # (explicitly excludes Tablet so Unique Precursor Tablets stay managed by the Tablets layer).
+    catchall_tier = _lookup_u_tier("utier_c1") or u_sorted_tiers[-1]
+    catchall_style = dict(catchall_tier)
+    catchall_style["sound_file"] = "传奇装备.mp3"
+    catchall_style["sound_volume"] = int(catchall_tier.get("sound_volume") or 300) or 300
+    blocks.append(
+        format_rule_block(
+            action="Show",
+            title="[暗金防漏] 其余未收录传奇装备 (新版本防漏保显)",
+            classes=NON_TABLET_UNIQUE_CLASSES,
+            extra_conditions=["Rarity == Unique"],
+            style=catchall_style,
+            sound_prefix=sound_prefix,
+            available_sounds=available_sounds,
+        )
+    )
+
+    return blocks, shown_count, hidden_count
+
+
 def build_stage_filter_text(
     stage: dict[str, Any],
     config: dict[str, Any],
@@ -1003,6 +1222,8 @@ def build_stage_filter_text(
         "dynamic_shown": 0,
         "dynamic_hidden": 0,
         "tablet_rules": 0,
+        "uniques_shown": 0,
+        "uniques_hidden": 0,
         "base_rules": 0,
     }
 
@@ -1222,9 +1443,20 @@ def build_stage_filter_text(
                 )
             )
 
+    # Scheme B safety guard: rule_0230 ("未知新物品提醒") is ALWAYS pinned to the very end
+    # of the generated .filter file (immune to category reordering) and NEVER emits bare Hide.
+    pinned_unknown_alert_rule: dict[str, Any] | None = next(
+        (r for r in rules if isinstance(r, dict) and str(r.get("id") or "") == "rule_0230"),
+        None,
+    )
+    if pinned_unknown_alert_rule is not None:
+        priority_base_ids.add("rule_0230")
+
     # 2A: Fixed Show / Fixed Hide rules AND user-created custom rules (rule_custom_*)
     # Emit BEFORE built-in stage_select defaults (2B-2) so user custom rules ALWAYS take effect!
     for r in rules:
+        if r["id"] in priority_base_ids:
+            continue
         pm = r.get("price_mode", "stage_default")
         if pm == "fixed_show":
             _emit_priority_rule(r, "Show", "[固定规则] ", lock_basetypes=True)
@@ -1286,23 +1518,6 @@ def build_stage_filter_text(
             for bt in r.get("base_types") or []:
                 conditional_stage_show_bts.add(bt)
 
-    def _base_gem_rule_shows(gem_eng: str) -> bool | None:
-        """Return whether existing stage_default gem rules (rule_0139..0144) Show/Hide this Uncut Gem."""
-        for r in rules:
-            if r["id"] in priority_base_ids or r.get("price_mode", "stage_default") != "stage_default":
-                continue
-            r_bts = r.get("base_types") or []
-            if not r_bts:
-                continue
-            matched = False
-            if r.get("base_type_exact"):
-                matched = gem_eng in r_bts
-            else:
-                matched = any(bt in gem_eng for bt in r_bts)
-            if matched:
-                return (r.get("stage_actions") or {}).get(stage_id, r.get("action", "Show")) == "Show"
-        return None
-
     deferred_stage_hide_items: list[tuple[str, dict[str, Any]]] = []
     stage_show_groups: dict[tuple[Any, ...], list[tuple[str, dict[str, Any], dict[str, Any]]]] = defaultdict(list)
     for eng, ov, item in stage_select_items:
@@ -1311,18 +1526,6 @@ def build_stage_filter_text(
         stages_map = ov.get("stages") or {}
         is_shown = bool(stages_map.get(stage_id, True))
         floor_tid = str(ov.get("min_tier_id") or ov.get("tier_id") or "").strip()
-        has_custom_media = (
-            str(ov.get("sound_mode") or "auto").lower() in ("none", "custom")
-            or bool(ov.get("minimap_override"))
-        )
-
-        # Smart delegation for Uncut Skill/Spirit/Support Gems (Level N) and Thaumaturgic Flux (Level 1..19):
-        # When Show/Hide matches base rules (rule_0139..0144 / rule_0123) and there is no custom
-        # floor/sound/minimap override, defer cleanly to base rules (keeps dedicated styling).
-        if _SYNTHETIC_LEVEL_GEM_RE.match(eng) or _SYNTHETIC_LEVEL_FLUX_RE.match(eng):
-            base_shows = _base_gem_rule_shows(eng)
-            if base_shows is not None and is_shown == base_shows and not floor_tid and not has_custom_media:
-                continue
 
         if not is_shown:
             deferred_stage_hide_items.append((eng, item))
@@ -1458,10 +1661,6 @@ def build_stage_filter_text(
         for item in market_items:
             eng = item["engname"]
             if eng in handled_engnames or eng in locked_by_rule:
-                continue
-            # Skip level-specific Uncut Gem & Flux (Level 1..19) entries in Layer 3 — handled by base gem/flux rules
-            # (or explicit Layer 2B-2 overrides when user toggles them or HV guard triggers).
-            if _SYNTHETIC_LEVEL_GEM_RE.match(eng) or _SYNTHETIC_LEVEL_FLUX_RE.match(eng):
                 continue
             price_e = item.get("price_e")
             price_d = item.get("price_d")
@@ -1662,22 +1861,33 @@ def build_stage_filter_text(
     # Ensure specific leveling rules (阶级装备 / 品质装备) always precede catch-all rules.
     # ------------------------------------------------------------------
     leveling_priority = {
-        "高品质武器": 0,
-        "高品质防具": 1,
-        "多插槽装备": 2,
-        "阶级装备(稀有)": 3,
-        "阶级装备(魔法)": 4,
-        "品质装备(魔法)": 5,
-        "品质装备(普通)": 6,
-        "稀有装备": 7,
-        "魔法装备(等级40)": 8,
-        "魔法装备": 9,
-        "魔法装备(40级以上)": 9,
-        "魔法装备(40级后兜底)": 9,
-        "普通装备(等级20)": 10,
-        "普通装备": 11,
-        "普通装备(20级以上)": 11,
-        "普通装备(20级后兜底)": 11,
+        "普通传奇装备": 0,
+        "高品质武器": 1,
+        "高品质防具": 2,
+        "多插槽装备": 3,
+        "阶级装备(稀有)": 4,
+        "阶级装备(魔法)": 5,
+        "品质装备(稀有·换品质材料)": 5,
+        "品质装备(魔法)": 6,
+        "品质装备(魔法·换品质材料)": 6,
+        "品质装备(普通)": 7,
+        "品质装备(普通·换品质材料)": 7,
+        "带孔装备(拆巧匠石碎片)": 8,
+        "开荒首饰(普通)": 9,
+        "开荒首饰(魔法)": 10,
+        "开荒首饰(稀有)": 11,
+        "稀有装备": 12,
+        "开荒稀有装备": 12,
+        "魔法装备(等级40)": 13,
+        "开荒魔法装备(等级40前)": 13,
+        "魔法装备": 14,
+        "魔法装备(40级以上)": 14,
+        "魔法装备(40级后兜底)": 14,
+        "普通装备(等级20)": 15,
+        "开荒普通装备(等级20前)": 15,
+        "普通装备": 16,
+        "普通装备(20级以上)": 16,
+        "普通装备(20级后兜底)": 16,
     }
     ordered_rules: list[dict[str, Any]] = []
     idx_r = 0
@@ -1693,7 +1903,58 @@ def build_stage_filter_text(
         lvl_grp.sort(key=lambda r: leveling_priority.get(r.get("title", ""), 999))
         ordered_rules.extend(lvl_grp)
 
+    # Hoist quest / special event coin rules (rule_0225 任务道具, rule_0226 灵魂硬币, rule_0229 活动通货)
+    # ahead of equipment sections so Hide rules on Amulets/Rings/Gear can never swallow Prospero's Coin.
+    hoist_global_ids = {"rule_0225", "rule_0226", "rule_0229"}
+    gear_sections = {"特定基底", "卓越装备", "已鉴定词缀", "白装底材", "魔法装备", "稀有装备", "开荒装备"}
+    hoisted_globals = [r for r in ordered_rules if str(r.get("id") or "") in hoist_global_ids]
+    if hoisted_globals:
+        remaining = [r for r in ordered_rules if str(r.get("id") or "") not in hoist_global_ids]
+        first_gear_idx = next(
+            (i for i, r in enumerate(remaining) if r.get("section") in gear_sections),
+            len(remaining),
+        )
+        ordered_rules = remaining[:first_gear_idx] + hoisted_globals + remaining[first_gear_idx:]
+
+    unique_blocks, u_shown, u_hidden = _build_unique_section_blocks(
+        stage=stage,
+        config=config,
+        price_snapshot=price_snapshot,
+        sorted_tiers=sorted_tiers,
+        tier_by_id=tier_by_id,
+        tier_rank=tier_rank,
+        divine_rate=divine_rate,
+        chaos_rate=chaos_rate,
+        min_cutoff_e=min_cutoff_e,
+        hide_below_min=hide_below_min,
+        is_strict_price=is_strict_price,
+        sound_prefix=sound_prefix,
+        available_sounds=available_sounds,
+    )
+    stats["uniques_shown"] = u_shown
+    stats["uniques_hidden"] = u_hidden
+    has_high_unique_in_layer4 = any(
+        (r.get("id") not in priority_base_ids) and (r.get("section") == "高价传奇")
+        for r in ordered_rules
+    )
+    uniques_emitted = not bool(unique_blocks)
+
+    def _emit_dynamic_uniques() -> None:
+        nonlocal uniques_emitted, current_sec
+        if uniques_emitted or not unique_blocks:
+            return
+        out.append(
+            f"# -------------------------- {BRAND_NAME_ZH} · 传奇装备动态分级 (按底材最高价自动归档) -------------------------- #"
+        )
+        out.append("")
+        out.extend(b + "\n" for b in unique_blocks)
+        uniques_emitted = True
+        current_sec = None
+
     current_sec = None
+    if not has_high_unique_in_layer4:
+        _emit_dynamic_uniques()
+
     for r in ordered_rules:
         if r["id"] in priority_base_ids:
             continue
@@ -1726,6 +1987,8 @@ def build_stage_filter_text(
             action = (r.get("stage_actions") or {}).get(stage_id, r.get("action", "Show"))
 
         sec = r.get("section") or "未分组"
+        if current_sec == "高价传奇" and sec != "高价传奇" and not uniques_emitted:
+            _emit_dynamic_uniques()
         if sec != current_sec:
             out.append(f"# -------------------------- {sec} -------------------------- #")
             out.append("")
@@ -1781,6 +2044,46 @@ def build_stage_filter_text(
                     sound_prefix=sound_prefix,
                     available_sounds=available_sounds,
                 )
+            )
+            out.append("")
+
+    if not uniques_emitted:
+        _emit_dynamic_uniques()
+
+    # ------------------------------------------------------------------
+    # LAYER 5: Pinned Always-Last Unknown New-Item Alert (Scheme B)
+    # Immune to category reordering; turning off a stage ONLY suppresses the
+    # pink highlight (letting POE2 display unknown items natively) and NEVER emits Hide.
+    # ------------------------------------------------------------------
+    if pinned_unknown_alert_rule is not None:
+        r_alert = pinned_unknown_alert_rule
+        pm_alert = r_alert.get("price_mode", "stage_default")
+        if pm_alert == "fixed_show":
+            alert_on = True
+        elif pm_alert == "fixed_hide":
+            alert_on = False
+        else:
+            alert_on = (r_alert.get("stage_actions") or {}).get(stage_id, r_alert.get("action", "Show")) == "Show"
+        if alert_on:
+            stats["base_rules"] += 1
+            alert_conds = (r_alert.get("stage_conditions") or {}).get(stage_id, r_alert.get("extra_conditions") or [])
+            out.append(
+                format_rule_block(
+                    action="Show",
+                    title=r_alert.get("title") or "未知新物品提醒",
+                    classes=r_alert.get("classes"),
+                    base_types=r_alert.get("base_types"),
+                    base_type_exact=bool(r_alert.get("base_type_exact")),
+                    extra_conditions=alert_conds,
+                    style=r_alert,
+                    sound_prefix=sound_prefix,
+                    available_sounds=available_sounds,
+                )
+            )
+            out.append("")
+        else:
+            out.append(
+                f"# [已关闭] {r_alert.get('title') or '未知新物品提醒'}（未命中物品保持游戏原生显示，不会隐藏）"
             )
             out.append("")
 
@@ -1913,18 +2216,57 @@ def _is_dedicated_kaka_output_dir(
     return True
 
 
+def _unlink_with_retry(path: pathlib.Path, retries: int = 6, delay_s: float = 0.12) -> bool:
+    """Delete a file with short retry backoff for transient Windows/game file locks."""
+    for attempt in range(retries):
+        try:
+            path.unlink(missing_ok=True)
+            return True
+        except PermissionError:
+            if attempt + 1 >= retries:
+                raise
+            time.sleep(delay_s)
+        except OSError:
+            if not path.exists():
+                return True
+            if attempt + 1 >= retries:
+                raise
+            time.sleep(delay_s)
+    return not path.exists()
+
+
+def _copy_fresh_file_synced(src_path: pathlib.Path, dst_path: pathlib.Path) -> None:
+    """Copy a newly generated filter file cleanly and fsync + bump mtime so POE2/WeGame sees it immediately."""
+    if dst_path.exists():
+        _unlink_with_retry(dst_path)
+    data = src_path.read_bytes()
+    with open(dst_path, "wb") as fp:
+        fp.write(data)
+        fp.flush()
+        try:
+            os.fsync(fp.fileno())
+        except OSError:
+            pass
+    now = time.time()
+    try:
+        os.utime(dst_path, (now, now))
+    except OSError:
+        pass
+
+
 def _clean_output_dir_before_generate(
     output_dir: pathlib.Path,
     source_sound_dir: pathlib.Path,
     replace_sounds: bool,
+    target_filenames: set[str] | None = None,
 ) -> int:
-    """Remove stale files (or recreate the entire dedicated folder) before writing fresh filters.
+    """Delete existing filter files (or recreate the dedicated folder) before copying fresh files in.
 
     - When replace_sounds=True and output_dir is dedicated: deletes the whole folder & recreates it fresh.
-    - When replace_sounds=False: deletes all old .filter / stale entries while preserving 卡卡音效/
+    - When replace_sounds=False: explicitly deletes all old .filter / stale entries while preserving 卡卡音效/
       so user-customized voice files stay intact (missing sounds are still auto-filled afterward).
     - Safety guard: if output_dir points to a shared directory (not a dedicated 卡卡过滤/output folder),
-      only removes 卡卡过滤*.filter / *.filter.tmp (and 卡卡音效/ when replace_sounds=True).
+      only removes 卡卡过滤*.filter, target stage filenames, and *.filter.tmp (plus 卡卡音效/ when replace_sounds=True).
     """
     removed = 0
     if not output_dir.exists():
@@ -1953,28 +2295,34 @@ def _clean_output_dir_before_generate(
                     if entry.is_dir():
                         shutil.rmtree(entry)
                     else:
-                        entry.unlink(missing_ok=True)
+                        _unlink_with_retry(entry)
                     removed += 1
                 continue
             if entry.is_dir():
                 shutil.rmtree(entry)
             else:
-                entry.unlink(missing_ok=True)
+                _unlink_with_retry(entry)
             removed += 1
         return removed
 
-    # Non-dedicated shared directory safety mode: clean only KaKa filter files (and 卡卡音效 if replacing)
+    # Non-dedicated shared directory safety mode: clean KaKa filter files & target filenames
+    target_names = set(target_filenames or ())
     for entry in list(output_dir.iterdir()):
-        if entry.is_file() and entry.name.startswith(BRAND_NAME_ZH) and (
-            entry.suffix.lower() == ".filter" or entry.name.endswith(".filter.tmp")
-        ):
-            entry.unlink(missing_ok=True)
+        is_target_filter = entry.is_file() and (
+            entry.name in target_names
+            or (
+                entry.name.startswith(BRAND_NAME_ZH)
+                and (entry.suffix.lower() == ".filter" or entry.name.endswith(".filter.tmp"))
+            )
+        )
+        if is_target_filter:
+            _unlink_with_retry(entry)
             removed += 1
     if replace_sounds and target_sfx.exists() and not same_sfx_dir:
         if target_sfx.is_dir():
             shutil.rmtree(target_sfx)
         else:
-            target_sfx.unlink(missing_ok=True)
+            _unlink_with_retry(target_sfx)
         removed += 1
     return removed
 
@@ -1986,7 +2334,7 @@ def generate_all_filters(
     resolved_output_dir: pathlib.Path | None = None,
     replace_sounds: bool | None = None,
 ) -> dict[str, Any]:
-    """Generate all enabled stage filter files and sync sibling 卡卡音效/ after cleaning stale files."""
+    """Generate fresh stage filter files in a staging folder, delete old files, and copy fresh files in."""
     if resolved_output_dir is not None:
         output_dir = resolved_output_dir
     else:
@@ -2021,7 +2369,7 @@ def generate_all_filters(
                     projected.add(p.name)
         available_sounds = projected
 
-    # Pre-render all enabled stages in memory FIRST so any rendering error never deletes existing files
+    # 1. Pre-render all enabled stages into an isolated staging directory FIRST so any error never wipes output_dir
     rendered_stages: list[tuple[dict[str, Any], str, dict[str, int]]] = []
     for stage in config.get("stages") or []:
         if not stage.get("enabled", True):
@@ -2035,30 +2383,44 @@ def generate_all_filters(
         )
         rendered_stages.append((stage, content, stats))
 
-    # Delete stale files / recreate dedicated folder cleanly before writing new files
-    cleaned_count = _clean_output_dir_before_generate(output_dir, source_sound_dir, eff_replace)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    sound_sync = sync_sound_directory(source_sound_dir, output_dir, replace_existing=eff_replace)
     generated_files: list[dict[str, Any]] = []
+    target_filenames = {str(st["filename"]) for st, _, _ in rendered_stages}
 
-    for stage, content, stats in rendered_stages:
-        target_path = output_dir / stage["filename"]
-        tmp_path = target_path.with_suffix(".filter.tmp")
-        tmp_path.write_text(content, encoding="utf-8")
-        tmp_path.replace(target_path)
+    with tempfile.TemporaryDirectory(prefix="kaka_filter_stage_") as staging_tmp:
+        staging_dir = pathlib.Path(staging_tmp)
+        staged_pairs: list[tuple[dict[str, Any], pathlib.Path, dict[str, int]]] = []
+        for stage, content, stats in rendered_stages:
+            staged_file = staging_dir / stage["filename"]
+            staged_file.write_text(content, encoding="utf-8")
+            staged_pairs.append((stage, staged_file, stats))
 
-        generated_files.append(
-            {
-                "stage_id": stage["id"],
-                "name_zh": stage["name_zh"],
-                "name_en": stage["name_en"],
-                "filename": stage["filename"],
-                "path": str(target_path),
-                "size_bytes": target_path.stat().st_size,
-                "stats": stats,
-            }
+        # 2. Explicitly delete all old filter files before copying freshly generated files in
+        cleaned_count = _clean_output_dir_before_generate(
+            output_dir,
+            source_sound_dir,
+            eff_replace,
+            target_filenames=target_filenames,
         )
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        sound_sync = sync_sound_directory(source_sound_dir, output_dir, replace_existing=eff_replace)
+
+        # 3. Copy fresh files from staging dir into output_dir with explicit fsync & fresh mtime
+        for stage, staged_file, stats in staged_pairs:
+            target_path = output_dir / stage["filename"]
+            _copy_fresh_file_synced(staged_file, target_path)
+
+            generated_files.append(
+                {
+                    "stage_id": stage["id"],
+                    "name_zh": stage["name_zh"],
+                    "name_en": stage["name_en"],
+                    "filename": stage["filename"],
+                    "path": str(target_path),
+                    "size_bytes": target_path.stat().st_size,
+                    "stats": stats,
+                }
+            )
 
     return {
         "output_dir": str(output_dir),

@@ -1,27 +1,21 @@
 """Idempotent, non-conflicting category color system for KaKa Filter base rules.
 
-Visual separation axes (zero overlap with the 8 vibrancy-by-price dynamic tiers):
-  - Dynamic Price Tiers (Star/Circle icons + bright saturated solid fills, font 36~45):
-      >=100D (45): Ivory-White solid bg + Crimson text + Gold border
-      >=30D  (45): Vivid Crimson solid bg + Gold text
-      >=10D  (45): Neon Royal-Purple solid bg + Gold-White text
-      >=1D   (45): Pure Burnished-Gold solid bg + Espresso-Black text + White border
-      >=5C   (44): Vivid Cyan-Teal solid bg + White text + Aqua border
-      >=1C   (43): Bright Cobalt-Blue solid bg + White text + Sky border
-      >=1E   (40): Warm Amber-Orange bg + Ivory text + Bright Orange border
-      <1E    (36): Slate-Grey translucent bg (no beam/icon)
-  - Non-Market Base Rules (distinct hues + dark frames + non-Star shapes, readable font >= 36):
-      Normal / Magic / Rare gear : Dark black bg + muted silver / steel-blue / dark-mustard text (no bright beam)
-      High-iLvl bases            : Deep forest-emerald bg + mint text + Green Hexagon (42)
-      Exceptional / multi-socket : Deep plum-magenta bg + blush-white text + Pink Diamond (42)
-      Identified good-mod gear   : Deep olive-lime bg + bright lime-yellow text + Green/Yellow Hexagon (42)
-      Meta crafting bases        : Charcoal bg + crisp colored border + Square (40)
-      Uniques (all tiers)        : Iconic Unique Burnt-Orange / Copper family + Hexagon (40~45)
-      Gems (skill/spirit/supp)   : Dark-teal framed Cyan family + Diamond (40~44)
-      Jewels                     : Emerald-Green family + Kite (40~44)
-      Tablets / Waystones / Keys : Deep wine-rose / seafoam-slate / ice-silver + Cross/Square (40~42)
-      Charms                     : Muted ice-slate bg + Raindrop (38)
-      Quest / Gold / Coins       : Fresh leaf-green Pentagon / muted olive gold (38~44)
+Every equipment & drop category (except Global & Leveling) has a cohesive family hue
+with graded sub-variants (border, fill brightness, font size, minimap icon & beam) so
+rules within a category look clearly related yet remain easily distinguishable:
+  - 高价传奇    : Burnt-Orange / Copper-Gold family (top / special vaal / multi-socket)
+  - 咒符        : Crisp Lagoon-Cyan family (exceptional / high / quality / normal)
+  - 药剂        : Emerald-Mint Potion family (exceptional / high-iLvl / quality / magic / normal)
+  - 技能宝石    : Neon Peacock-Teal family (Kalguur skill / Kalguur support / carved gems)
+  - 地图碎片    : Crimson-Key / Burnt-Tablet / Rose-Tablet / Ice-Waystone family
+  - 升华        : Sanctum Seafoam-Teal family (83+ tickets / regular tickets / 1x2 & 2x1 relics / normal relics)
+  - 珠宝        : Jewel-Emerald family with Sapphire-Cyan / Ruby-Coral / Emerald accents
+  - 特定基底    : Cosmic Amethyst / Kalandra-Indigo / Delirium-Mist Violet family (unmistakable special bases)
+  - 卓越装备    : Neon Plum-Magenta family (including 双瓦装备 unified at top tier + 4S/3S/21%+/2S gradient)
+  - 已鉴定词缀  : Luminous Olive-Lime family (Rare weapons / Magic weapons / Jewelry accents)
+  - 白装底材    : Crisp White / Ivory / Silver-White background family with dark ink text (zero green)
+  - 魔法装备    : Clear Sapphire-Blue family (Weapons / Upgrade / Choice / Res Rings / High-Tier)
+  - 稀有装备    : Classic Warm-Gold family (5 distinct T1 archetypes vs muted T2 vs Res Rings)
 """
 
 from __future__ import annotations
@@ -29,7 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 _STYLES: dict[str, dict[str, Any]] = {
-    # --- Gear: Normal / Magic / Rare / Quality (muted dark frames, never clash with bright solid currency tiers) ---
+    # --- Gear: Leveling / Catch-all (muted dark frames, never clash with bright currency tiers) ---
     "gear_rare_muted": {
         "text_color": "188 164 76",
         "border_color": "82 70 30",
@@ -38,7 +32,7 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "",
         "minimap_shape": "",
         "play_effect": "",
-        "min_font": 38,
+        "font_size": 40,
     },
     "gear_magic_muted": {
         "text_color": "112 152 204",
@@ -48,7 +42,7 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "",
         "minimap_shape": "",
         "play_effect": "",
-        "min_font": 36,
+        "font_size": 40,
     },
     "gear_normal_muted": {
         "text_color": "204 208 216",
@@ -58,7 +52,7 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "",
         "minimap_shape": "",
         "play_effect": "",
-        "min_font": 36,
+        "font_size": 40,
     },
     "gear_quality_muted": {
         "text_color": "214 180 132",
@@ -68,9 +62,18 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "",
         "minimap_shape": "",
         "play_effect": "",
-        "min_font": 38,
+        "font_size": 40,
     },
-    # --- Jewelry (subtle dark frame + small triangle) ---
+    "gear_socket_salvage": {
+        "text_color": "196 232 255",
+        "border_color": "96 184 236",
+        "background_color": "18 34 48 232",
+        "minimap_size": "",
+        "minimap_color": "",
+        "minimap_shape": "",
+        "play_effect": "",
+        "font_size": 38,
+    },
     "jewelry_rare": {
         "text_color": "208 182 86",
         "border_color": "134 114 48",
@@ -79,7 +82,7 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "Yellow",
         "minimap_shape": "Triangle",
         "play_effect": "Grey Temp",
-        "min_font": 38,
+        "font_size": 40,
     },
     "jewelry_magic": {
         "text_color": "124 168 220",
@@ -89,7 +92,7 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "Blue",
         "minimap_shape": "Triangle",
         "play_effect": "Grey Temp",
-        "min_font": 38,
+        "font_size": 40,
     },
     "jewelry_normal": {
         "text_color": "216 220 228",
@@ -99,100 +102,49 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "White",
         "minimap_shape": "Triangle",
         "play_effect": "Grey Temp",
-        "min_font": 38,
+        "font_size": 40,
     },
-    # --- Crafting / Endgame Gear Bases ---
-    "gear_high_ilvl": {
-        "text_color": "222 255 240",
-        "border_color": "62 210 155",
-        "background_color": "18 76 54 246",
-        "minimap_size": "1",
-        "minimap_color": "Green",
-        "minimap_shape": "Hexagon",
-        "play_effect": "Green",
-        "min_font": 42,
+
+    # --- 1. 高价传奇 (Burnt-Orange / Copper-Gold family) ---
+    "unique_mirror_ring": {
+        "text_color": "255 250 232",
+        "border_color": "255 212 92",
+        "background_color": "182 68 8 255",
+        "minimap_size": "0",
+        "minimap_color": "Orange",
+        "minimap_shape": "Star",
+        "play_effect": "Orange",
+        "font_size": 45,
     },
-    "gear_exceptional": {
-        "text_color": "255 218 242",
-        "border_color": "240 102 194",
-        "background_color": "108 20 82 246",
-        "minimap_size": "1",
-        "minimap_color": "Pink",
-        "minimap_shape": "Diamond",
-        "play_effect": "Pink",
-        "min_font": 42,
-    },
-    # Deep olive-lime so it never clashes with >=5C Vivid Cyan or >=1C Bright Blue
-    "gear_identified_good": {
-        "text_color": "238 255 130",
-        "border_color": "154 228 66",
-        "background_color": "46 66 18 246",
-        "minimap_size": "1",
-        "minimap_color": "Green",
-        "minimap_shape": "Hexagon",
-        "play_effect": "Green Temp",
-        "min_font": 42,
-    },
-    "gear_meta_normal": {
-        "text_color": "238 242 248",
-        "border_color": "216 224 236",
-        "background_color": "28 30 36 244",
-        "minimap_size": "2",
-        "minimap_color": "White",
-        "minimap_shape": "Square",
-        "play_effect": "White Temp",
-        "min_font": 40,
-    },
-    "gear_meta_magic": {
-        "text_color": "168 212 255",
-        "border_color": "116 176 242",
-        "background_color": "20 30 46 244",
-        "minimap_size": "2",
-        "minimap_color": "Blue",
-        "minimap_shape": "Square",
-        "play_effect": "Grey Temp",
-        "min_font": 40,
-    },
-    "gear_meta_rare": {
-        "text_color": "236 210 112",
-        "border_color": "176 146 58",
-        "background_color": "34 30 16 244",
-        "minimap_size": "2",
-        "minimap_color": "Yellow",
-        "minimap_shape": "Square",
-        "play_effect": "Grey Temp",
-        "min_font": 40,
-    },
-    "gear_special_base": {
-        "text_color": "246 232 192",
-        "border_color": "206 176 112",
-        "background_color": "48 44 34 244",
-        "minimap_size": "2",
-        "minimap_color": "Yellow",
-        "minimap_shape": "Square",
-        "play_effect": "Grey Temp",
-        "min_font": 40,
-    },
-    # --- Uniques (dedicated Burnt-Orange / Copper family + Hexagon) ---
     "unique_top": {
         "text_color": "255 248 232",
         "border_color": "255 196 76",
-        "background_color": "168 62 8 255",
+        "background_color": "162 58 8 255",
         "minimap_size": "0",
         "minimap_color": "Orange",
         "minimap_shape": "Hexagon",
         "play_effect": "Orange",
-        "min_font": 45,
+        "font_size": 45,
+    },
+    "unique_vaal": {
+        "text_color": "255 224 176",
+        "border_color": "255 134 52",
+        "background_color": "108 32 10 250",
+        "minimap_size": "0",
+        "minimap_color": "Orange",
+        "minimap_shape": "Diamond",
+        "play_effect": "Orange",
+        "font_size": 44,
     },
     "unique_high": {
-        "text_color": "255 156 64",
+        "text_color": "255 174 96",
         "border_color": "240 128 42",
         "background_color": "64 26 8 248",
         "minimap_size": "1",
         "minimap_color": "Orange",
         "minimap_shape": "Hexagon",
         "play_effect": "Brown",
-        "min_font": 43,
+        "font_size": 43,
     },
     "unique_normal": {
         "text_color": "224 118 42",
@@ -202,123 +154,654 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "Brown",
         "minimap_shape": "Circle",
         "play_effect": "Brown Temp",
-        "min_font": 40,
+        "font_size": 40,
     },
-    # --- Gems (dark framed Peacock-Teal + Diamond, distinct from >=5C bright solid cyan) ---
-    "gem_top": {
-        "text_color": "195 255 252",
-        "border_color": "46 242 232",
-        "background_color": "8 64 68 250",
-        "minimap_size": "0",
-        "minimap_color": "Cyan",
+
+    # --- 2. 特定基底 (Cosmic Amethyst / Kalandra-Indigo / Delirium-Mist Violet) ---
+    "special_breach": {
+        "text_color": "246 218 255",
+        "border_color": "212 112 255",
+        "background_color": "68 18 96 250",
+        "minimap_size": "1",
+        "minimap_color": "Purple",
         "minimap_shape": "Diamond",
+        "play_effect": "Purple",
+        "font_size": 43,
+    },
+    "special_kalandra": {
+        "text_color": "230 248 255",
+        "border_color": "132 210 255",
+        "background_color": "28 42 108 250",
+        "minimap_size": "1",
+        "minimap_color": "Cyan",
+        "minimap_shape": "Star",
         "play_effect": "Cyan",
-        "min_font": 44,
+        "font_size": 43,
     },
-    "gem_normal": {
-        "text_color": "36 224 210",
-        "border_color": "36 200 188",
-        "background_color": "8 20 22 238",
+    "special_delirium": {
+        "text_color": "232 226 255",
+        "border_color": "176 156 248",
+        "background_color": "46 34 86 248",
         "minimap_size": "1",
-        "minimap_color": "Cyan",
-        "minimap_shape": "Diamond",
-        "play_effect": "Cyan Temp",
-        "min_font": 40,
+        "minimap_color": "Purple",
+        "minimap_shape": "Moon",
+        "play_effect": "Purple Temp",
+        "font_size": 42,
     },
-    # --- Jewels (Emerald-Green + Kite) ---
-    "jewel_top": {
-        "text_color": "172 255 136",
-        "border_color": "96 235 88",
-        "background_color": "16 74 34 248",
+
+    # --- 3. 卓越装备 (Neon Plum-Magenta family — 双瓦装备 unified at top tier!) ---
+    "exc_twice_corrupted": {
+        "text_color": "255 244 252",
+        "border_color": "255 186 226",
+        "background_color": "136 18 92 252",
         "minimap_size": "0",
-        "minimap_color": "Green",
-        "minimap_shape": "Kite",
-        "play_effect": "Green",
-        "min_font": 44,
+        "minimap_color": "Pink",
+        "minimap_shape": "Star",
+        "play_effect": "Pink",
+        "font_size": 44,
     },
-    "jewel_normal": {
-        "text_color": "112 236 138",
-        "border_color": "82 204 108",
-        "background_color": "8 22 12 238",
-        "minimap_size": "1",
-        "minimap_color": "Green",
-        "minimap_shape": "Kite",
-        "play_effect": "Green Temp",
-        "min_font": 40,
+    "exc_4s": {
+        "text_color": "255 232 248",
+        "border_color": "255 118 208",
+        "background_color": "124 20 88 250",
+        "minimap_size": "0",
+        "minimap_color": "Pink",
+        "minimap_shape": "Diamond",
+        "play_effect": "Pink",
+        "font_size": 44,
     },
-    # --- Atlas / Tablets / Waystones / Ascendancy ---
-    "waystone": {
-        "text_color": "215 245 255",
-        "border_color": "164 218 236",
-        "background_color": "14 20 26 238",
-        "minimap_size": "1",
-        "minimap_color": "White",
-        "minimap_shape": "Square",
-        "play_effect": "White Temp",
-        "min_font": 40,
-    },
-    "tablet_base": {
-        "text_color": "255 162 202",
-        "border_color": "224 92 148",
-        "background_color": "56 18 40 242",
+    "exc_3s_high": {
+        "text_color": "255 218 242",
+        "border_color": "240 102 194",
+        "background_color": "108 20 82 248",
         "minimap_size": "1",
         "minimap_color": "Pink",
-        "minimap_shape": "Cross",
+        "minimap_shape": "Diamond",
+        "play_effect": "Pink",
+        "font_size": 43,
+    },
+    "exc_quality": {
+        "text_color": "252 210 238",
+        "border_color": "228 112 188",
+        "background_color": "92 22 76 246",
+        "minimap_size": "1",
+        "minimap_color": "Pink",
+        "minimap_shape": "Circle",
+        "play_effect": "Pink",
+        "font_size": 42,
+    },
+    "exc_3s_body": {
+        "text_color": "244 198 228",
+        "border_color": "206 96 168",
+        "background_color": "76 20 66 244",
+        "minimap_size": "1",
+        "minimap_color": "Pink",
+        "minimap_shape": "Diamond",
         "play_effect": "Pink Temp",
-        "min_font": 41,
+        "font_size": 41,
     },
-    "tablet_unique_base": {
-        "text_color": "255 156 64",
-        "border_color": "240 128 42",
-        "background_color": "64 26 8 248",
-        "minimap_size": "1",
-        "minimap_color": "Orange",
-        "minimap_shape": "Cross",
-        "play_effect": "Orange",
-        "min_font": 43,
-    },
-    "atlas_ticket_high": {
-        "text_color": "190 255 242",
-        "border_color": "96 230 212",
-        "background_color": "16 66 72 248",
-        "minimap_size": "1",
-        "minimap_color": "Cyan",
-        "minimap_shape": "Cross",
-        "play_effect": "Cyan",
-        "min_font": 43,
-    },
-    "atlas_ticket": {
-        "text_color": "172 246 230",
-        "border_color": "118 214 198",
-        "background_color": "22 44 48 244",
-        "minimap_size": "1",
-        "minimap_color": "Cyan",
-        "minimap_shape": "Cross",
-        "play_effect": "Cyan Temp",
-        "min_font": 40,
-    },
-    "relic": {
-        "text_color": "152 228 214",
-        "border_color": "90 174 160",
-        "background_color": "14 26 28 235",
+    "exc_2s": {
+        "text_color": "234 186 218",
+        "border_color": "182 86 148",
+        "background_color": "60 18 54 240",
         "minimap_size": "2",
+        "minimap_color": "Pink",
+        "minimap_shape": "Circle",
+        "play_effect": "Pink Temp",
+        "font_size": 40,
+    },
+
+    # --- 4. 咒符 (Crisp Lagoon-Cyan family) ---
+    "charm_exc": {
+        "text_color": "232 254 255",
+        "border_color": "120 242 255",
+        "background_color": "18 82 96 248",
+        "minimap_size": "1",
         "minimap_color": "Cyan",
         "minimap_shape": "Diamond",
-        "play_effect": "",
-        "min_font": 38,
+        "play_effect": "Cyan",
+        "font_size": 42,
     },
-    # --- Charms ---
-    "charm": {
-        "text_color": "192 238 250",
-        "border_color": "102 192 214",
-        "background_color": "20 44 54 238",
+    "charm_high": {
+        "text_color": "204 244 252",
+        "border_color": "102 206 228",
+        "background_color": "20 56 68 242",
+        "minimap_size": "1",
+        "minimap_color": "Cyan",
+        "minimap_shape": "Raindrop",
+        "play_effect": "Cyan Temp",
+        "font_size": 40,
+    },
+    "charm_quality": {
+        "text_color": "182 228 242",
+        "border_color": "82 168 192",
+        "background_color": "16 42 52 236",
         "minimap_size": "2",
         "minimap_color": "Cyan",
         "minimap_shape": "Raindrop",
         "play_effect": "Grey Temp",
-        "min_font": 38,
+        "font_size": 39,
     },
-    # --- Quest / Coins / Gold / Misc ---
+    "charm_base": {
+        "text_color": "158 202 218",
+        "border_color": "60 120 140",
+        "background_color": "12 28 36 224",
+        "minimap_size": "",
+        "minimap_color": "",
+        "minimap_shape": "",
+        "play_effect": "",
+        "font_size": 38,
+    },
+
+    # --- 5. 药剂 (Emerald-Mint Potion family) ---
+    "flask_exc": {
+        "text_color": "230 255 244",
+        "border_color": "96 244 182",
+        "background_color": "16 86 64 250",
+        "minimap_size": "1",
+        "minimap_color": "Green",
+        "minimap_shape": "Diamond",
+        "play_effect": "Green",
+        "font_size": 43,
+    },
+    "flask_high": {
+        "text_color": "214 252 236",
+        "border_color": "66 212 152",
+        "background_color": "18 68 50 246",
+        "minimap_size": "1",
+        "minimap_color": "Green",
+        "minimap_shape": "Raindrop",
+        "play_effect": "Green Temp",
+        "font_size": 41,
+    },
+    "flask_quality": {
+        "text_color": "182 226 206",
+        "border_color": "78 156 122",
+        "background_color": "16 46 36 232",
+        "minimap_size": "",
+        "minimap_color": "",
+        "minimap_shape": "",
+        "play_effect": "",
+        "font_size": 39,
+    },
+    "flask_ult_magic": {
+        "text_color": "162 212 232",
+        "border_color": "68 144 176",
+        "background_color": "14 36 44 224",
+        "minimap_size": "",
+        "minimap_color": "",
+        "minimap_shape": "",
+        "play_effect": "",
+        "font_size": 39,
+    },
+    "flask_ult_normal": {
+        "text_color": "190 218 208",
+        "border_color": "82 122 108",
+        "background_color": "14 28 24 218",
+        "minimap_size": "",
+        "minimap_color": "",
+        "minimap_shape": "",
+        "play_effect": "",
+        "font_size": 39,
+    },
+    "flask_low_magic": {
+        "text_color": "138 184 206",
+        "border_color": "52 104 128",
+        "background_color": "12 24 30 212",
+        "minimap_size": "",
+        "minimap_color": "",
+        "minimap_shape": "",
+        "play_effect": "",
+        "font_size": 38,
+    },
+    "flask_low_normal": {
+        "text_color": "172 196 188",
+        "border_color": "64 90 82",
+        "background_color": "12 20 18 205",
+        "minimap_size": "",
+        "minimap_color": "",
+        "minimap_shape": "",
+        "play_effect": "",
+        "font_size": 38,
+    },
+
+    # --- 6. 技能宝石 (Peacock-Teal family) ---
+    "gem_kalguur_skill": {
+        "text_color": "186 255 248",
+        "border_color": "52 236 220",
+        "background_color": "10 46 50 246",
+        "minimap_size": "1",
+        "minimap_color": "Cyan",
+        "minimap_shape": "Diamond",
+        "play_effect": "Cyan",
+        "font_size": 42,
+    },
+    "gem_kalguur_support": {
+        "text_color": "166 240 255",
+        "border_color": "48 206 236",
+        "background_color": "10 38 46 244",
+        "minimap_size": "1",
+        "minimap_color": "Cyan",
+        "minimap_shape": "Circle",
+        "play_effect": "Cyan Temp",
+        "font_size": 41,
+    },
+    "gem_normal": {
+        "text_color": "112 228 218",
+        "border_color": "36 184 176",
+        "background_color": "8 24 28 238",
+        "minimap_size": "2",
+        "minimap_color": "Cyan",
+        "minimap_shape": "Diamond",
+        "play_effect": "Cyan Temp",
+        "font_size": 40,
+    },
+
+    # --- 7. 地图碎片 (Vault Key / Tablets / Waystones) ---
+    "vault_key": {
+        "text_color": "255 240 80",
+        "border_color": "255 215 48",
+        "background_color": "224 18 32 255",
+        "minimap_size": "0",
+        "minimap_color": "Red",
+        "minimap_shape": "Star",
+        "play_effect": "Red",
+        "font_size": 45,
+    },
+    "tablet_unique_high": {
+        "text_color": "255 220 156",
+        "border_color": "255 152 56",
+        "background_color": "84 32 10 250",
+        "minimap_size": "0",
+        "minimap_color": "Orange",
+        "minimap_shape": "Cross",
+        "play_effect": "Orange",
+        "font_size": 44,
+    },
+    "tablet_unique_base": {
+        "text_color": "255 170 84",
+        "border_color": "224 118 38",
+        "background_color": "58 24 10 244",
+        "minimap_size": "1",
+        "minimap_color": "Orange",
+        "minimap_shape": "Cross",
+        "play_effect": "Brown",
+        "font_size": 42,
+    },
+    "tablet_base": {
+        "text_color": "255 172 212",
+        "border_color": "232 98 156",
+        "background_color": "64 20 46 244",
+        "minimap_size": "1",
+        "minimap_color": "Pink",
+        "minimap_shape": "Cross",
+        "play_effect": "Pink Temp",
+        "font_size": 41,
+    },
+    "tablet_other": {
+        "text_color": "196 132 162",
+        "border_color": "124 58 92",
+        "background_color": "36 14 28 220",
+        "minimap_size": "",
+        "minimap_color": "",
+        "minimap_shape": "",
+        "play_effect": "",
+        "font_size": 38,
+    },
+    "waystone": {
+        "text_color": "222 246 255",
+        "border_color": "164 218 236",
+        "background_color": "18 30 42 242",
+        "minimap_size": "1",
+        "minimap_color": "White",
+        "minimap_shape": "Square",
+        "play_effect": "White Temp",
+        "font_size": 40,
+    },
+
+    # --- 8. 升华 (Sanctum Seafoam-Teal family) ---
+    "atlas_ticket_high": {
+        "text_color": "204 255 246",
+        "border_color": "108 242 228",
+        "background_color": "16 74 84 250",
+        "minimap_size": "0",
+        "minimap_color": "Cyan",
+        "minimap_shape": "Cross",
+        "play_effect": "Cyan",
+        "font_size": 44,
+    },
+    "atlas_ticket": {
+        "text_color": "172 246 230",
+        "border_color": "118 214 198",
+        "background_color": "20 48 54 244",
+        "minimap_size": "1",
+        "minimap_color": "Cyan",
+        "minimap_shape": "Cross",
+        "play_effect": "Cyan Temp",
+        "font_size": 41,
+    },
+    "atlas_key": {
+        "text_color": "214 250 232",
+        "border_color": "218 206 132",
+        "background_color": "22 52 54 244",
+        "minimap_size": "1",
+        "minimap_color": "Cyan",
+        "minimap_shape": "Pentagon",
+        "play_effect": "Cyan Temp",
+        "font_size": 41,
+    },
+    "relic_compact": {
+        "text_color": "166 238 224",
+        "border_color": "110 202 188",
+        "background_color": "16 36 40 240",
+        "minimap_size": "2",
+        "minimap_color": "Cyan",
+        "minimap_shape": "Diamond",
+        "play_effect": "",
+        "font_size": 40,
+    },
+    "relic_normal": {
+        "text_color": "132 198 188",
+        "border_color": "76 134 128",
+        "background_color": "12 22 26 226",
+        "minimap_size": "",
+        "minimap_color": "",
+        "minimap_shape": "",
+        "play_effect": "",
+        "font_size": 38,
+    },
+
+    # --- 9. 珠宝 (Jewel-Emerald family with Sapphire/Ruby/Emerald tint accents) ---
+    "jewel_top": {
+        "text_color": "214 255 188",
+        "border_color": "112 248 102",
+        "background_color": "18 82 38 250",
+        "minimap_size": "0",
+        "minimap_color": "Green",
+        "minimap_shape": "Kite",
+        "play_effect": "Green",
+        "font_size": 44,
+    },
+    "jewel_sapphire": {
+        "text_color": "148 232 252",
+        "border_color": "78 196 224",
+        "background_color": "10 28 36 240",
+        "minimap_size": "1",
+        "minimap_color": "Cyan",
+        "minimap_shape": "Kite",
+        "play_effect": "Green Temp",
+        "font_size": 40,
+    },
+    "jewel_ruby": {
+        "text_color": "252 178 168",
+        "border_color": "224 114 108",
+        "background_color": "32 16 18 240",
+        "minimap_size": "1",
+        "minimap_color": "Red",
+        "minimap_shape": "Kite",
+        "play_effect": "Green Temp",
+        "font_size": 40,
+    },
+    "jewel_emerald": {
+        "text_color": "142 244 162",
+        "border_color": "88 214 116",
+        "background_color": "10 30 16 240",
+        "minimap_size": "1",
+        "minimap_color": "Green",
+        "minimap_shape": "Kite",
+        "play_effect": "Green Temp",
+        "font_size": 40,
+    },
+
+    # --- 10. 已鉴定词缀 (Luminous Olive-Lime family: Rare / Magic / Jewelry) ---
+    "id_mod_rare": {
+        "text_color": "246 255 162",
+        "border_color": "176 246 74",
+        "background_color": "52 78 18 250",
+        "minimap_size": "1",
+        "minimap_color": "Green",
+        "minimap_shape": "Hexagon",
+        "play_effect": "Green",
+        "font_size": 43,
+    },
+    "id_mod_magic": {
+        "text_color": "206 248 178",
+        "border_color": "112 214 108",
+        "background_color": "28 58 26 244",
+        "minimap_size": "2",
+        "minimap_color": "Green",
+        "minimap_shape": "Hexagon",
+        "play_effect": "Green Temp",
+        "font_size": 41,
+    },
+    "id_mod_jewelry": {
+        "text_color": "252 255 186",
+        "border_color": "212 238 88",
+        "background_color": "62 72 16 250",
+        "minimap_size": "1",
+        "minimap_color": "Yellow",
+        "minimap_shape": "Hexagon",
+        "play_effect": "Green",
+        "font_size": 43,
+    },
+
+    # --- 11. 白装底材 (Translucent transparent dark glass bg, white-dominant text & white/silver-white borders) ---
+    "white_chance": {
+        "text_color": "255 253 244",
+        "border_color": "252 246 224",
+        "background_color": "0 0 0 165",
+        "minimap_size": "1",
+        "minimap_color": "White",
+        "minimap_shape": "Square",
+        "play_effect": "White Temp",
+        "font_size": 42,
+    },
+    "white_gloves75": {
+        "text_color": "246 251 255",
+        "border_color": "226 236 246",
+        "background_color": "0 0 0 160",
+        "minimap_size": "1",
+        "minimap_color": "White",
+        "minimap_shape": "Square",
+        "play_effect": "White Temp",
+        "font_size": 42,
+    },
+    "white_weapon": {
+        "text_color": "255 255 255",
+        "border_color": "255 255 255",
+        "background_color": "0 0 0 165",
+        "minimap_size": "1",
+        "minimap_color": "White",
+        "minimap_shape": "Hexagon",
+        "play_effect": "White",
+        "font_size": 42,
+    },
+    "white_transition_weapon": {
+        "text_color": "226 230 236",
+        "border_color": "176 184 196",
+        "background_color": "0 0 0 145",
+        "minimap_size": "2",
+        "minimap_color": "White",
+        "minimap_shape": "Triangle",
+        "play_effect": "Grey Temp",
+        "font_size": 40,
+    },
+    "white_upgrade": {
+        "text_color": "238 242 248",
+        "border_color": "214 222 232",
+        "background_color": "0 0 0 155",
+        "minimap_size": "2",
+        "minimap_color": "White",
+        "minimap_shape": "Hexagon",
+        "play_effect": "White Temp",
+        "font_size": 41,
+    },
+    "white_choice": {
+        "text_color": "248 246 240",
+        "border_color": "234 228 218",
+        "background_color": "0 0 0 155",
+        "minimap_size": "2",
+        "minimap_color": "White",
+        "minimap_shape": "Hexagon",
+        "play_effect": "White Temp",
+        "font_size": 41,
+    },
+    "white_jewelry82": {
+        "text_color": "254 254 250",
+        "border_color": "242 242 238",
+        "background_color": "0 0 0 165",
+        "minimap_size": "1",
+        "minimap_color": "White",
+        "minimap_shape": "Circle",
+        "play_effect": "White Temp",
+        "font_size": 42,
+    },
+    "white_res_ring": {
+        "text_color": "218 222 228",
+        "border_color": "158 164 174",
+        "background_color": "0 0 0 140",
+        "minimap_size": "2",
+        "minimap_color": "White",
+        "minimap_shape": "Triangle",
+        "play_effect": "Grey Temp",
+        "font_size": 39,
+    },
+
+    # --- 12. 魔法装备 (Clear Sapphire-Blue family) ---
+    "magic_weapon": {
+        "text_color": "198 228 255",
+        "border_color": "118 186 255",
+        "background_color": "22 42 74 246",
+        "minimap_size": "2",
+        "minimap_color": "Blue",
+        "minimap_shape": "Square",
+        "play_effect": "Blue Temp",
+        "font_size": 41,
+    },
+    "magic_upgrade": {
+        "text_color": "178 216 252",
+        "border_color": "96 168 236",
+        "background_color": "18 36 62 244",
+        "minimap_size": "2",
+        "minimap_color": "Blue",
+        "minimap_shape": "Square",
+        "play_effect": "Grey Temp",
+        "font_size": 40,
+    },
+    "magic_choice": {
+        "text_color": "192 214 255",
+        "border_color": "126 164 244",
+        "background_color": "24 34 68 244",
+        "minimap_size": "2",
+        "minimap_color": "Blue",
+        "minimap_shape": "Circle",
+        "play_effect": "Grey Temp",
+        "font_size": 40,
+    },
+    "magic_res_ring": {
+        "text_color": "150 190 234",
+        "border_color": "82 126 178",
+        "background_color": "14 24 40 230",
+        "minimap_size": "2",
+        "minimap_color": "Blue",
+        "minimap_shape": "Triangle",
+        "play_effect": "Grey Temp",
+        "font_size": 39,
+    },
+    "magic_high_tier": {
+        "text_color": "134 172 218",
+        "border_color": "62 96 138",
+        "background_color": "12 18 28 218",
+        "minimap_size": "",
+        "minimap_color": "",
+        "minimap_shape": "",
+        "play_effect": "",
+        "font_size": 38,
+    },
+
+    # --- 13. 稀有装备 (Classic Warm-Gold family: 5 distinct T1 + muted T2 + Res Ring) ---
+    "rare_t1_martial": {
+        "text_color": "252 228 136",
+        "border_color": "220 176 68",
+        "background_color": "48 36 14 246",
+        "minimap_size": "2",
+        "minimap_color": "Yellow",
+        "minimap_shape": "Square",
+        "play_effect": "Yellow Temp",
+        "font_size": 41,
+    },
+    "rare_t1_caster": {
+        "text_color": "248 234 156",
+        "border_color": "212 184 92",
+        "background_color": "44 34 22 246",
+        "minimap_size": "2",
+        "minimap_color": "Yellow",
+        "minimap_shape": "Diamond",
+        "play_effect": "Yellow Temp",
+        "font_size": 41,
+    },
+    "rare_t1_sceptre": {
+        "text_color": "255 244 166",
+        "border_color": "226 206 86",
+        "background_color": "48 42 16 246",
+        "minimap_size": "2",
+        "minimap_color": "Yellow",
+        "minimap_shape": "Circle",
+        "play_effect": "Yellow Temp",
+        "font_size": 41,
+    },
+    "rare_t1_upgrade": {
+        "text_color": "242 216 122",
+        "border_color": "192 160 66",
+        "background_color": "40 34 16 244",
+        "minimap_size": "2",
+        "minimap_color": "Yellow",
+        "minimap_shape": "Square",
+        "play_effect": "Grey Temp",
+        "font_size": 40,
+    },
+    "rare_t1_choice": {
+        "text_color": "248 224 128",
+        "border_color": "214 178 72",
+        "background_color": "46 38 14 246",
+        "minimap_size": "2",
+        "minimap_color": "Yellow",
+        "minimap_shape": "Triangle",
+        "play_effect": "Grey Temp",
+        "font_size": 41,
+    },
+    "rare_t2_weapon": {
+        "text_color": "198 176 92",
+        "border_color": "116 98 44",
+        "background_color": "20 18 12 222",
+        "minimap_size": "",
+        "minimap_color": "",
+        "minimap_shape": "",
+        "play_effect": "",
+        "font_size": 38,
+    },
+    "rare_t2_armour": {
+        "text_color": "190 168 82",
+        "border_color": "98 84 36",
+        "background_color": "16 14 10 220",
+        "minimap_size": "",
+        "minimap_color": "",
+        "minimap_shape": "",
+        "play_effect": "",
+        "font_size": 38,
+    },
+    "rare_res_ring": {
+        "text_color": "222 198 102",
+        "border_color": "156 132 56",
+        "background_color": "24 20 10 232",
+        "minimap_size": "2",
+        "minimap_color": "Yellow",
+        "minimap_shape": "Triangle",
+        "play_effect": "Grey Temp",
+        "font_size": 39,
+    },
+
+    # --- Global / Misc ---
     "quest": {
         "text_color": "232 255 168",
         "border_color": "156 240 82",
@@ -327,7 +810,7 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "Green",
         "minimap_shape": "Pentagon",
         "play_effect": "Green",
-        "min_font": 44,
+        "font_size": 45,
     },
     "soul_coin": {
         "text_color": "248 238 200",
@@ -337,7 +820,7 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "White",
         "minimap_shape": "Pentagon",
         "play_effect": "White Temp",
-        "min_font": 40,
+        "font_size": 40,
     },
     "gold_drop": {
         "text_color": "168 214 148",
@@ -347,17 +830,7 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "",
         "minimap_shape": "",
         "play_effect": "",
-        "min_font": 36,
-    },
-    "scroll_shard": {
-        "text_color": "156 148 128",
-        "border_color": "56 52 44",
-        "background_color": "14 14 16 195",
-        "minimap_size": "",
-        "minimap_color": "",
-        "minimap_shape": "",
-        "play_effect": "",
-        "min_font": 36,
+        "font_size": 40,
     },
     "fallback_unknown": {
         "text_color": "255 232 242",
@@ -367,70 +840,9 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "Pink",
         "minimap_shape": "Cross",
         "play_effect": "Pink",
-        "min_font": 42,
+        "font_size": 42,
     },
-    # --- Unpriced / Fallback Currency rules (strictly aligned with the 8 vibrant KaKa price tiers) ---
-    "cur_t100": {
-        "text_color": "220 0 24",
-        "border_color": "255 190 0",
-        "background_color": "255 255 250 255",
-        "minimap_size": "0",
-        "minimap_color": "Red",
-        "minimap_shape": "Star",
-        "play_effect": "Red",
-        "min_font": 45,
-    },
-    "cur_t30": {
-        "text_color": "255 240 80",
-        "border_color": "255 215 48",
-        "background_color": "224 18 32 255",
-        "minimap_size": "0",
-        "minimap_color": "Red",
-        "minimap_shape": "Star",
-        "play_effect": "Red",
-        "min_font": 45,
-    },
-    "cur_t10": {
-        "text_color": "255 244 168",
-        "border_color": "238 140 255",
-        "background_color": "124 24 212 255",
-        "minimap_size": "0",
-        "minimap_color": "Purple",
-        "minimap_shape": "Star",
-        "play_effect": "Purple",
-        "min_font": 45,
-    },
-    "cur_t1d": {
-        "text_color": "20 12 0",
-        "border_color": "255 255 255",
-        "background_color": "255 198 18 255",
-        "minimap_size": "0",
-        "minimap_color": "Yellow",
-        "minimap_shape": "Star",
-        "play_effect": "Yellow",
-        "min_font": 45,
-    },
-    "cur_t5c": {
-        "text_color": "255 255 255",
-        "border_color": "155 255 250",
-        "background_color": "0 148 188 255",
-        "minimap_size": "0",
-        "minimap_color": "Cyan",
-        "minimap_shape": "Star",
-        "play_effect": "Cyan",
-        "min_font": 44,
-    },
-    "cur_t1c": {
-        "text_color": "255 255 255",
-        "border_color": "110 212 255",
-        "background_color": "24 98 206 255",
-        "minimap_size": "1",
-        "minimap_color": "Blue",
-        "minimap_shape": "Star",
-        "play_effect": "Blue",
-        "min_font": 43,
-    },
-    "cur_t1e": {
+    "cur_stack": {
         "text_color": "255 245 220",
         "border_color": "248 164 68",
         "background_color": "128 68 18 248",
@@ -438,7 +850,7 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "Orange",
         "minimap_shape": "Circle",
         "play_effect": "Orange Temp",
-        "min_font": 40,
+        "font_size": 44,
     },
     "cur_low": {
         "text_color": "255 244 214",
@@ -448,172 +860,212 @@ _STYLES: dict[str, dict[str, Any]] = {
         "minimap_color": "",
         "minimap_shape": "",
         "play_effect": "",
-        "min_font": 40,
+        "font_size": 44,
     },
 }
 
 
 def _classify_rule_style(rule: dict[str, Any]) -> str | None:
-    """Idempotently map any base rule by its semantic section & title (never depends on mutable old colors)."""
+    """Idempotently map any built-in rule to its cohesive category color style."""
     sec = str(rule.get("section") or "").strip()
     title = str(rule.get("title") or "").strip()
 
-    # 1. Quest / Coins / Gold / Global catch-all
+    # Global / Stack / Misc
     if title == "任务道具":
         return "quest"
     if title == "灵魂硬币":
         return "soul_coin"
     if title in ("金币", "金币堆叠"):
         return "gold_drop"
-    if title.startswith("知识卷轴") or title == "蜕变、富豪、巧匠碎片":
-        return "scroll_shard"
-    if title in ("活动通货", "全局设置"):
+    if title in ("活动通货", "全局设置", "未知新物品提醒"):
         return "fallback_unknown"
+    if title in ("崇高石堆叠", "维金堆叠"):
+        return "cur_stack"
+    if title in ("其它孕育赠礼", "剩余孕育赠礼"):
+        return "cur_low"
 
-    # 2. Uniques (all unique rules use Orange/Copper + Hexagon)
-    if sec == "高价传奇" or title in ("传奇装备", "传奇药剂", "传奇咒符", "传奇遗物", "传奇珠宝"):
-        if any(k in title for k in ("卡兰德之触", "限定传奇", "超级传奇", "高价值", "传奇珠宝", "传奇遗物")):
+    # 1. 高价传奇
+    if sec == "高价传奇":
+        if "卡兰德之触" in title:
+            return "unique_mirror_ring"
+        if "高价值" in title:
             return "unique_top"
-        if any(k in title for k in ("双瓦", "瓦尔", "三孔", "两孔", "稀有传奇", "高级传奇")):
-            return "unique_high"
-        return "unique_normal"
+        if "双瓦" in title or "瓦尔" in title:
+            return "unique_vaal"
+        return "unique_high"
 
-    # 3. Exceptional gear / charms / flasks
-    if "卓越" in title and sec in ("全局装备", "咒符", "药剂"):
-        return "gear_exceptional"
+    # 2. 特定基底
+    if sec == "特定基底":
+        if "裂隙" in title:
+            return "special_breach"
+        if "卡兰德" in title or "镜湖" in title:
+            return "special_kalandra"
+        return "special_delirium"
 
-    # 4. Charms & Flasks
-    if sec == "咒符":
-        return "charm"
-    if sec == "药剂":
-        if "高物等" in title:
-            return "gear_high_ilvl"
+    # 3. 卓越装备 (unified Neon Plum-Magenta family including 双瓦装备)
+    if sec == "卓越装备":
+        if "双瓦" in title:
+            return "exc_twice_corrupted"
+        if "四孔" in title:
+            return "exc_4s"
+        if "单手/防具" in title:
+            return "exc_3s_high"
         if "品质" in title:
-            return "gear_quality_muted"
+            return "exc_quality"
+        if "三孔" in title:
+            return "exc_3s_body"
+        return "exc_2s"
+
+    # 4. 咒符
+    if sec == "咒符":
+        if "卓越" in title:
+            return "charm_exc"
+        if "高价" in title:
+            return "charm_high"
+        if "品质" in title:
+            return "charm_quality"
+        return "charm_base"
+
+    # 5. 药剂
+    if sec == "药剂":
+        if "卓越" in title:
+            return "flask_exc"
+        if "高物等" in title:
+            return "flask_high"
+        if "品质" in title:
+            return "flask_quality"
+        if "终极" in title and "(魔法)" in title:
+            return "flask_ult_magic"
+        if "终极" in title:
+            return "flask_ult_normal"
         if "(魔法)" in title:
-            return "gear_magic_muted"
-        return "gear_normal_muted"
+            return "flask_low_magic"
+        return "flask_low_normal"
 
-    # 5. Jewels
-    if sec == "珠宝":
-        return "jewel_top" if "失落" in title else "jewel_normal"
-
-    # 6. Skill / Spirit / Support Gems (non-market base rules)
-    if sec == "技能宝石" and "血脉" not in title:
-        if "等级20" in title:
-            return "gem_top"
+    # 6. 技能宝石
+    if sec == "技能宝石":
+        if "卡古兰技能" in title:
+            return "gem_kalguur_skill"
+        if "卡古兰辅助" in title:
+            return "gem_kalguur_support"
         return "gem_normal"
 
-    # 7. Atlas / Waystones / Tablets / Ascendancy / Expedition Logbook
-    if title == "引路石":
-        return "waystone"
-    if "传奇先驱石板" in title:
-        return "tablet_unique_base"
-    if "先驱石板" in title:
-        return "tablet_base"
-    if title in ("先祖秘藏日志", "巨灵币(83物等)", "贪婪战书(83物等)"):
-        return "atlas_ticket_high"
-    if title in ("巨灵币", "贪婪战书", "迷宫钥匙"):
+    # 7. 地图碎片
+    if sec == "地图碎片":
+        if "圣物厅钥匙" in title:
+            return "vault_key"
+        if "传奇先驱石板(高价值)" in title:
+            return "tablet_unique_high"
+        if "传奇先驱石板" in title:
+            return "tablet_unique_base"
+        if "其余先驱石板" in title:
+            return "tablet_other"
+        if "先驱石板" in title:
+            return "tablet_base"
+        if "引路石" in title:
+            return "waystone"
+
+    # 8. 升华
+    if sec == "升华":
+        if "83物等" in title:
+            return "atlas_ticket_high"
+        if "迷宫钥匙" in title:
+            return "atlas_key"
+        if "1x2" in title or "2x1" in title:
+            return "relic_compact"
+        if "遗物" in title:
+            return "relic_normal"
         return "atlas_ticket"
-    if sec == "升华" and "遗物" in title:
-        return "relic"
 
-    # 8. Endgame & Leveling Gear
-    if sec == "全局装备":
-        if title in ("高物等武器", "高物等装备", "高物等首饰", "武圣手套"):
-            return "gear_high_ilvl"
-        if title.startswith("已鉴定"):
-            return "gear_identified_good"
-        if title == "热门装备(普通)":
-            return "gear_meta_normal"
-        if title == "热门装备(魔法)":
-            return "gear_meta_magic"
-        if title == "热门装备(稀有)":
-            return "gear_meta_rare"
-        if title in ("机会石底材", "双瓦装备", "裂隙项链、戒指", "镜湖项链、戒指", "迷雾项链"):
-            return "gear_special_base"
+    # 9. 珠宝
+    if sec == "珠宝":
+        if "失落" in title:
+            return "jewel_top"
+        if "蓝玉" in title:
+            return "jewel_sapphire"
+        if "红玉" in title:
+            return "jewel_ruby"
+        return "jewel_emerald"
+
+    # 10. 已鉴定词缀
+    if sec == "已鉴定词缀":
         if "(稀有)" in title:
-            return "jewelry_rare"
+            return "id_mod_rare"
         if "(魔法)" in title:
-            return "jewelry_magic"
-        if "(普通)" in title:
-            return "jewelry_normal"
-        return "gear_special_base"
+            return "id_mod_magic"
+        return "id_mod_jewelry"
 
+    # 11. 白装底材
+    if sec == "白装底材":
+        if "机会石" in title:
+            return "white_chance"
+        if "武圣手套" in title:
+            return "white_gloves75"
+        if "过渡武器" in title:
+            return "white_transition_weapon"
+        if "武器" in title:
+            return "white_weapon"
+        if "升级制" in title or "防具与副手" in title or "防具底材" in title:
+            return "white_upgrade"
+        if "选择制" in title or "胸甲" in title or "实用基底" in title:
+            return "white_choice"
+        if "高物等首饰" in title:
+            return "white_jewelry82"
+        return "white_res_ring"
+
+    # 12. 魔法装备
+    if sec == "魔法装备":
+        if "武器" in title:
+            return "magic_weapon"
+        if "升级制" in title or "防具与副手" in title or "防具底材" in title:
+            return "magic_upgrade"
+        if "选择制" in title or "胸甲" in title or "实用基底" in title:
+            return "magic_choice"
+        if "抗性戒指" in title:
+            return "magic_res_ring"
+        return "magic_high_tier"
+
+    # 13. 稀有装备
+    if sec == "稀有装备":
+        if "抗性戒指" in title:
+            return "rare_res_ring"
+        if "T1" in title or "优秀底材" in title or "实用底材" in title or "实用基底" in title:
+            if "军用武器" in title:
+                return "rare_t1_martial"
+            if "法系武器" in title:
+                return "rare_t1_caster"
+            if "权杖" in title:
+                return "rare_t1_sceptre"
+            if "升级制" in title or "防具与副手" in title or "防具底材" in title:
+                return "rare_t1_upgrade"
+            return "rare_t1_choice"
+        if "武器" in title or "权杖" in title:
+            return "rare_t2_weapon"
+        return "rare_t2_armour"
+
+    # 14. 开荒装备
     if sec == "开荒装备":
+        if "带孔" in title:
+            return "gear_socket_salvage"
         if "品质" in title:
             return "gear_quality_muted"
+        if "首饰(稀有)" in title:
+            return "jewelry_rare"
+        if "首饰(魔法)" in title:
+            return "jewelry_magic"
+        if "首饰(普通)" in title:
+            return "jewelry_normal"
         if "稀有" in title:
             return "gear_rare_muted"
         if "魔法" in title:
             return "gear_magic_muted"
         return "gear_normal_muted"
 
-    # 9. Currency / Fragment / Material fallback rules (purely title-driven, 100% idempotent)
-    if title in ("卡兰德的魔镜", "辛格拉的发辫"):
-        return "cur_t100"
-    if title in ("超级赛季通货", "圣物厅钥匙", "起源碎片", "裂隙领主圣器") or title.startswith("超级"):
-        return "cur_t30"
-    if title in (
-        "神圣石",
-        "破溃宝珠",
-        "完美混沌石",
-        "完美崇高石",
-        "完美工匠石",
-        "完美溶剂",
-        "巅峰危机碎片",
-        "致命贪婪碎片",
-        "征服者碎片",
-        "库勒马克之邀",
-        "君王之颅",
-        "谒王之约",
-        "渡鸦倒影",
-        "梦魇拟像",
-    ):
-        return "cur_t1d"
-    if title in ("剥离石", "瓦尔培育宝珠", "瓦尔催化注能装置", "建筑师宝珠", "萃取石", "结晶腐化", "裂隙石") or title.startswith("稀有"):
-        return "cur_t5c"
-    if title in (
-        "机会石",
-        "混沌石",
-        "高级混沌石",
-        "高级崇高石",
-        "赛季通货",
-        "暮光圣物厅钥匙",
-        "拟像裂片堆叠",
-        "拟像裂片",
-        "裂隙碎片",
-        "暗影呼唤",
-        "重铸三耀之火",
-        "神圣之花",
-        "秘术溶剂(等级20)",
-        "神秘钥匙",
-        "卓越维金",
-        "合金",
-        "星辉矿石",
-        "破损三耀之火",
-        "孕育赠礼",
-        "献祭宝珠",
-        "核心失稳装置",
-    ) or title.startswith("高级") or title.startswith("完美"):
-        return "cur_t1c"
-    if title in (
-        "低级符文",
-        "低等工匠石",
-        "富豪石",
-        "高级增幅石",
-        "增幅石",
-        "高级蜕变石",
-        "蜕变石",
-        "剩余孕育赠礼",
-    ):
-        return "cur_low"
-
-    return "cur_t1e"
+    return None
 
 
 def apply_kaka_color_scheme(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Apply the idempotent, collision-free KaKa category color palette & readable font sizes."""
+    """Apply the idempotent, collision-free KaKa category color palette & font sizes."""
     for rule in rules:
         style_key = _classify_rule_style(rule)
         if not style_key:
@@ -626,7 +1078,6 @@ def apply_kaka_color_scheme(rules: list[dict[str, Any]]) -> list[dict[str, Any]]
         rule["minimap_color"] = preset["minimap_color"]
         rule["minimap_shape"] = preset["minimap_shape"]
         rule["play_effect"] = preset["play_effect"]
-        min_font = int(preset.get("min_font") or 36)
-        cur_font = int(rule.get("font_size") or min_font)
-        rule["font_size"] = max(cur_font, min_font)
+        if "font_size" in preset:
+            rule["font_size"] = int(preset["font_size"])
     return rules

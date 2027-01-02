@@ -6,7 +6,7 @@ from typing import Any
 
 BRAND_NAME_ZH = "卡卡过滤"
 BRAND_NAME_EN = "KaKa Filter"
-APP_VERSION = "0.3.3"
+APP_VERSION = "0.4.1"
 GITHUB_REPO_OWNER = "KakaWan"
 GITHUB_REPO_NAME = "POE2_KaKaFilter"
 GITHUB_REPO_URL = f"https://github.com/{GITHUB_REPO_OWNER}/{GITHUB_REPO_NAME}"
@@ -22,6 +22,7 @@ SUPPORTED_AUDIO_EXTENSIONS: tuple[str, ...] = (".mp3", ".wav", ".ogg", ".flac", 
 PRICE_API_URL = "https://poecurrency.top/api/summary?version=2"
 TABLET_API_BASE = "http://125.122.32.215:2083"
 PRICE_COOLDOWN_SECONDS = 5
+DEFAULT_IDLE_TIMEOUT_MINUTES = 30
 MAX_STAGES = 10
 BUILTIN_STAGE_IDS = ("campaign", "endgame", "late", "speed", "mf", "price_only")
 
@@ -157,8 +158,8 @@ DEFAULT_STAGES = [
         "min_price": 0.5,
         "min_price_unit": "e",
         "hide_below_min": True,
-        "description_zh": "中后期进阶刷图阶段：实时隐藏低于 0.5E 的杂物材料，热门装备收紧至物等80+、阶级4+、品质15%+，保留核心功能通货。",
-        "description_en": "Late-game progression: live-hides materials below 0.5E, raises gear filters (ilvl 80+, Tier 4+, Quality 15%+), keeps core orbs.",
+        "description_zh": "中后期进阶刷图阶段：实时隐藏低于 0.5E 的杂物材料，白/蓝顶级底材 78+、稀有装备 75+、药剂品质 15%+，保留核心功能通货。",
+        "description_en": "Late-game progression: live-hides materials below 0.5E, sets top white/magic bases to ilvl 78+, rare gear 75+, flask quality 15%+, keeping core orbs.",
     },
     {
         "id": "speed",
@@ -347,6 +348,103 @@ DEFAULT_PRICE_TIERS = [
     },
 ]
 
+# Dedicated Unique Equipment price tiers (4 tiers, Burnt-Orange / Copper-Gold Unique visual family,
+# completely independent from Currency tiers; EVERY tier plays a matching Unique alert voice).
+DEFAULT_UNIQUE_TIERS = [
+    {
+        "id": "utier_d10",
+        "name_zh": "超级传奇 (>=10D)",
+        "name_en": "10+ Divine Super Unique",
+        "min_value": 10.0,
+        "unit": "d",
+        "max_value": None,
+        "max_unit": "d",
+        "action": "Show",
+        "text_color": "255 250 232",
+        "border_color": "255 212 92",
+        "background_color": "182 68 8 255",
+        "font_size": 45,
+        "minimap_size": "0",
+        "minimap_color": "Orange",
+        "minimap_shape": "Star",
+        "play_effect": "Orange",
+        "sound_mode": "keep",
+        "voice_level": "ultra",
+        "sound_file": "超级传奇.mp3",
+        "sound_volume": 300,
+        "disable_drop_sound": False,
+    },
+    {
+        "id": "utier_d1",
+        "name_zh": "高级传奇 (>=1D)",
+        "name_en": "1+ Divine High Unique",
+        "min_value": 1.0,
+        "unit": "d",
+        "max_value": None,
+        "max_unit": "d",
+        "action": "Show",
+        "text_color": "255 232 192",
+        "border_color": "255 168 56",
+        "background_color": "128 42 8 250",
+        "font_size": 44,
+        "minimap_size": "0",
+        "minimap_color": "Orange",
+        "minimap_shape": "Hexagon",
+        "play_effect": "Orange",
+        "sound_mode": "keep",
+        "voice_level": "high",
+        "sound_file": "高级传奇.mp3",
+        "sound_volume": 300,
+        "disable_drop_sound": False,
+    },
+    {
+        "id": "utier_c1",
+        "name_zh": "进阶传奇 (>=1C)",
+        "name_en": "1+ Chaos Mid Unique",
+        "min_value": 1.0,
+        "unit": "c",
+        "max_value": None,
+        "max_unit": "c",
+        "action": "Show",
+        "text_color": "250 184 114",
+        "border_color": "226 126 42",
+        "background_color": "72 28 8 246",
+        "font_size": 42,
+        "minimap_size": "1",
+        "minimap_color": "Brown",
+        "minimap_shape": "Circle",
+        "play_effect": "Brown Temp",
+        "sound_mode": "keep",
+        "voice_level": "mid",
+        "sound_file": "进阶传奇.mp3",
+        "sound_volume": 300,
+        "disable_drop_sound": False,
+    },
+    {
+        "id": "utier_low",
+        "name_zh": "普通传奇 (<1C)",
+        "name_en": "Regular Unique (<1C)",
+        "min_value": 0.0,
+        "unit": "e",
+        "max_value": None,
+        "max_unit": "e",
+        "action": "Show",
+        "text_color": "224 118 42",
+        "border_color": "146 76 28",
+        "background_color": "22 12 8 232",
+        "font_size": 39,
+        "minimap_size": "2",
+        "minimap_color": "Brown",
+        "minimap_shape": "Circle",
+        "play_effect": "",
+        "sound_mode": "keep",
+        "voice_level": "low",
+        "sound_file": "传奇装备.mp3",
+        "sound_volume": 300,
+        "disable_drop_sound": False,
+    },
+]
+
 # Track-B standalone & alias sound mappings so removing redundant currency rules from
 # "装备与基础规则" NEVER loses a single exclusive item voice (e.g. 奥术师的刻具 -> 奥术师的铭刻.mp3).
 KNOWN_ITEM_SOUNDS: dict[str, str] = {
@@ -367,6 +465,7 @@ KNOWN_ITEM_SOUNDS: dict[str, str] = {
     "Chilling Flux": "溶剂.mp3",
     "Crackling Flux": "溶剂.mp3",
     "Void Flux": "溶剂.mp3",
+    **{f"Thaumaturgic Flux (Level {lvl})": "秘术溶剂.mp3" for lvl in range(5, 21)},
     "Olroth's Crest of the Sun": "传奇维金.mp3",
     "Uhtred's Crest of the Chalice": "传奇维金.mp3",
     "Medved's Crest of the Circle": "传奇维金.mp3",
@@ -393,16 +492,28 @@ KNOWN_ITEM_SOUNDS: dict[str, str] = {
     "Kulemak's Invitation": "库勒马克之邀.mp3",
     "Cryptic Key": "神秘钥匙.mp3",
     "Expedition Logbook": "先祖秘藏日志.mp3",
+    "Exceptional Verisium": "卓越维金.mp3",
     "Liquid Verisium": "卓越维金.mp3",
     "Mutated Verisium": "卓越维金.mp3",
     "Corrupted Verisium": "卓越维金.mp3",
     "Founders Verisium": "卓越维金.mp3",
+    "Lavish Wombgift": "孕育赠礼.mp3",
+    "Ornate Wombgift": "孕育赠礼.mp3",
+    "Banded Wombgift": "孕育赠礼.mp3",
+    "Signet Wombgift": "孕育赠礼.mp3",
+    "Revelatory Wombgift": "孕育赠礼.mp3",
     "Primary Calamity Fragment": "巅峰危机碎片.mp3",
     "Secondary Calamity Fragment": "巅峰危机碎片.mp3",
     "Tertiary Calamity Fragment": "巅峰危机碎片.mp3",
     "Idol of Estazunti": "地图碎片.mp3",
     "Runic Splinter": "地图碎片.mp3",
     "Petition Splinter": "地图碎片.mp3",
+    # [未切割的宝石] 全部 42 个等级由通货页独立管理，保留专属播报语音
+    "Uncut Skill Gem (Level 20)": "超级技能宝石.mp3",
+    **{f"Uncut Skill Gem (Level {lvl})": "技能宝石.mp3" for lvl in range(1, 20)},
+    "Uncut Spirit Gem (Level 20)": "超级精魂宝石.mp3",
+    **{f"Uncut Spirit Gem (Level {lvl})": "精魂宝石.mp3" for lvl in range(4, 20)},
+    **{f"Uncut Support Gem (Level {lvl})": "辅助宝石.mp3" for lvl in range(1, 6)},
 }
 
 
@@ -496,8 +607,6 @@ DEFAULT_MARKET_STAGE_OVERRIDES: dict[str, dict[str, Any]] = {
     "Greater Vision Rune": _stage_ov(True, True, True, False, False),  # 高级幻象符文
     "Iron Rune": _stage_ov(True, True, True, False, False),  # 钢铁符文
     "Lady Hestra's Rune of Winter": _stage_ov(True, True, True, False, False),  # 赫丝特拉女士的寒冬符文
-    "Perfect Rebirth Rune": _stage_ov(True, True, True, False, False),  # 完美重生符文
-    "Perfect Vision Rune": _stage_ov(True, True, True, False, False),  # 完美幻象符文
     "Robust Rune": _stage_ov(True, True, True, False, False),  # 健壮符文
     "Stone Rune": _stage_ov(True, True, True, False, False),  # 磐石符文
     "Vision Rune": _stage_ov(True, True, True, False, False),  # 幻象符文
@@ -537,11 +646,25 @@ DEFAULT_MARKET_STAGE_OVERRIDES: dict[str, dict[str, Any]] = {
     "Omen of Bartering": _stage_ov(True, True, True, False, False),  # 互换预兆 (11100)
     "Omen of Greater Exaltation": _stage_ov(True, True, True, False, False),  # 强效崇高预兆 (11100)
     "Omen of Refreshment": _stage_ov(True, True, True, False, False),  # 恢复预兆 (11100)
-    # [技能宝石] 对齐剑心 5 阶段：20级技能与全部精魂默认全显；19级技能与1~5级辅助打宝隐藏；1~18级技能速刷/打宝隐藏
-    "Uncut Skill Gem (Level 19)": _stage_ov(True, True, True, True, False),  # 未切割技能宝石 (19级)
+    # [未切割的宝石] 按等级区分阶段：
+    # - 技能宝石：剧情/异界全开，后期/速刷/打宝只开 19 级以上 (19~20级全显，1~18级仅剧情/异界)
+    # - 精魂宝石：剧情/异界全开，后期/速刷/打宝只开 18 级以上 (18~20级全显，4~17级仅剧情/异界)
+    # - 辅助宝石：1~5 级剧情~速刷开启，打宝隐藏
     **{
-        f"Uncut Skill Gem (Level {lvl})": _stage_ov(True, True, True, False, False)
+        f"Uncut Skill Gem (Level {lvl})": _stage_ov(True, True, True, True, True)
+        for lvl in range(19, 21)
+    },
+    **{
+        f"Uncut Skill Gem (Level {lvl})": _stage_ov(True, True, False, False, False)
         for lvl in range(1, 19)
+    },
+    **{
+        f"Uncut Spirit Gem (Level {lvl})": _stage_ov(True, True, True, True, True)
+        for lvl in range(18, 21)
+    },
+    **{
+        f"Uncut Spirit Gem (Level {lvl})": _stage_ov(True, True, False, False, False)
+        for lvl in range(4, 18)
     },
     **{
         f"Uncut Support Gem (Level {lvl})": _stage_ov(True, True, True, True, False)

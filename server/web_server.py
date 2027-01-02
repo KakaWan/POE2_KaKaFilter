@@ -13,17 +13,31 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from core.models import DEFAULT_IDLE_TIMEOUT_MINUTES
 from core.service import KaKaFilterService, RateLimitExceededError
+
+
+def _parse_idle_timeout_minutes(value: Any, default: int = DEFAULT_IDLE_TIMEOUT_MINUTES) -> int:
+    try:
+        mins = int(round(float(value)))
+    except (TypeError, ValueError):
+        return default
+    return max(0, min(1440, mins))
 
 
 class IdleMonitor:
     """Tracks user activity timestamp and triggers graceful shutdown after idle timeout."""
 
-    def __init__(self, timeout_seconds: float = 1800.0) -> None:
-        self.timeout_seconds = max(0.0, float(timeout_seconds))
+    def __init__(self, timeout_seconds: float = DEFAULT_IDLE_TIMEOUT_MINUTES * 60.0) -> None:
         self._lock = threading.Lock()
+        self.timeout_seconds = max(0.0, float(timeout_seconds))
         self._last_activity = time.monotonic()
         self.timed_out = False
+
+    def set_timeout(self, timeout_seconds: float) -> None:
+        with self._lock:
+            self.timeout_seconds = max(0.0, float(timeout_seconds))
+            self._last_activity = time.monotonic()
 
     def touch(self) -> None:
         with self._lock:
@@ -34,9 +48,11 @@ class IdleMonitor:
             return max(0.0, time.monotonic() - self._last_activity)
 
     def remaining_seconds(self) -> float:
-        if self.timeout_seconds <= 0:
-            return -1.0
-        return max(0.0, self.timeout_seconds - self.idle_seconds())
+        with self._lock:
+            t = self.timeout_seconds
+            if t <= 0:
+                return -1.0
+            return max(0.0, t - max(0.0, time.monotonic() - self._last_activity))
 
 
 class ClientTracker:
@@ -109,7 +125,7 @@ def create_server(
     project_root: pathlib.Path,
     host: str = "127.0.0.1",
     port: int = 8765,
-    idle_timeout_seconds: float = 1800.0,
+    idle_timeout_seconds: float | None = None,
     bundle_root: pathlib.Path | None = None,
     auto_shutdown_on_close: bool = True,
 ) -> ThreadingHTTPServer:
@@ -119,7 +135,12 @@ def create_server(
     bundled_web = (service.storage.bundle_root / "web").resolve()
     web_dir = ext_web if (ext_web / "index.html").is_file() else bundled_web
     sound_dir = service.storage.sound_dir.resolve()
-    idle_monitor = IdleMonitor(timeout_seconds=idle_timeout_seconds)
+    if idle_timeout_seconds is None:
+        cfg_init = service.storage.load_config()
+        eff_idle_seconds = _parse_idle_timeout_minutes(cfg_init.get("idle_timeout_minutes")) * 60.0
+    else:
+        eff_idle_seconds = max(0.0, float(idle_timeout_seconds))
+    idle_monitor = IdleMonitor(timeout_seconds=eff_idle_seconds)
     client_tracker = ClientTracker()
     stop_event = threading.Event()
     server_ref: dict[str, ThreadingHTTPServer | None] = {"server": None}
@@ -211,6 +232,7 @@ def create_server(
                         "pid": os.getpid(),
                         "port": srv.server_address[1] if srv else port,
                         "idle_timeout_seconds": idle_monitor.timeout_seconds,
+                        "idle_timeout_minutes": round(idle_monitor.timeout_seconds / 60.0, 2),
                         "idle_remaining_seconds": round(idle_monitor.remaining_seconds(), 1),
                     },
                 )
@@ -259,14 +281,24 @@ def create_server(
                 _trigger_shutdown("收到停止指令，正在关闭网页服务...")
                 return
 
-            # Tab lifecycle endpoints do NOT reset the 30-min user idle timer
+            # Tab lifecycle endpoints only reset the user idle timer when the frontend explicitly
+            # reports genuine human interaction (pointer/keyboard/wheel/change) via user_active=True.
             if path == "/api/client-heartbeat":
                 try:
                     body = self._read_json_body()
                 except Exception:
                     body = {}
+                if bool(body.get("user_active")):
+                    idle_monitor.touch()
                 active = client_tracker.heartbeat(str(body.get("client_id") or ""))
-                self._send_json(HTTPStatus.OK, {"ok": True, "active_clients": active})
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "active_clients": active,
+                        "idle_remaining_seconds": round(idle_monitor.remaining_seconds(), 1),
+                    },
+                )
                 return
 
             if path == "/api/client-leave":
@@ -291,17 +323,48 @@ def create_server(
                 if path == "/api/config":
                     body = self._read_json_body()
                     saved = service.save_config(body)
+                    if idle_timeout_seconds is None and "idle_timeout_minutes" in saved:
+                        idle_monitor.set_timeout(_parse_idle_timeout_minutes(saved.get("idle_timeout_minutes")) * 60.0)
                     self._send_json(HTTPStatus.OK, {"ok": True, "config": saved})
                     return
 
                 if path == "/api/reset":
-                    fresh = service.reset_to_defaults()
-                    self._send_json(HTTPStatus.OK, {"ok": True, "config": fresh})
+                    body = self._read_json_body()
+                    delete_custom = bool(body.get("delete_custom_rules", True)) if isinstance(body, dict) else True
+                    fresh = service.reset_to_defaults(delete_custom_rules=delete_custom)
+                    if idle_timeout_seconds is None:
+                        idle_monitor.set_timeout(_parse_idle_timeout_minutes(fresh.get("idle_timeout_minutes")) * 60.0)
+                    resolved_out = str(service.storage.resolve_output_dir(fresh.get("output_dir")))
+                    resolved_dl = str(service.resolve_update_download_dir((fresh.get("app_update") or {}).get("download_dir")))
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "config": fresh,
+                            "resolved_output_dir": resolved_out,
+                            "resolved_update_download_dir": resolved_dl,
+                        },
+                    )
+                    return
+
+                if path == "/api/reset-section":
+                    body = self._read_json_body()
+                    if isinstance(body.get("config"), dict):
+                        service.save_config(body["config"])
+                    section = str(body.get("section") or "")
+                    delete_custom = bool(body.get("delete_custom_rules", False))
+                    updated = service.reset_section(section, delete_custom_rules=delete_custom)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "config": updated})
                     return
 
                 if path == "/api/reset-tiers":
                     tiers = service.reset_tiers_only()
                     self._send_json(HTTPStatus.OK, {"ok": True, "price_tiers": tiers})
+                    return
+
+                if path == "/api/reset-unique-tiers":
+                    u_tiers = service.reset_unique_tiers_only()
+                    self._send_json(HTTPStatus.OK, {"ok": True, "unique_tiers": u_tiers})
                     return
 
                 if path == "/api/reset-rule":
@@ -450,10 +513,10 @@ def create_server(
     server.client_tracker = client_tracker  # type: ignore[attr-defined]
     server.stop_watchdog_event = stop_event  # type: ignore[attr-defined]
 
-    if idle_timeout_seconds > 0 or auto_shutdown_on_close:
+    if eff_idle_seconds > 0 or auto_shutdown_on_close or idle_timeout_seconds is None:
         check_interval = (
-            min(0.5, max(0.05, idle_timeout_seconds / 10.0))
-            if idle_timeout_seconds > 0
+            min(0.5, max(0.05, eff_idle_seconds / 10.0))
+            if eff_idle_seconds > 0
             else 0.5
         )
 
@@ -465,10 +528,11 @@ def create_server(
                         stop_event.set()
                         _trigger_shutdown(close_reason)
                         break
-                if idle_timeout_seconds > 0 and idle_monitor.idle_seconds() >= idle_monitor.timeout_seconds:
+                cur_timeout = idle_monitor.timeout_seconds
+                if cur_timeout > 0 and idle_monitor.idle_seconds() >= cur_timeout:
                     idle_monitor.timed_out = True
                     stop_event.set()
-                    mins = max(1, round(idle_monitor.timeout_seconds / 60.0))
+                    mins = max(1, round(cur_timeout / 60.0))
                     _trigger_shutdown(f"已连续无操作超过 {mins} 分钟，网页服务已自动关闭。")
                     break
 

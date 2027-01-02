@@ -17,6 +17,7 @@ from .filter_builder import (
     generate_all_filters,
 )
 from .filter_parser import parse_filter_text
+from .mod_names import get_explicit_mod_catalog_payload
 from .intl_fallback import (
     fetch_cn_trade2_exchange_catalog,
     fetch_intl_fallback_items,
@@ -33,6 +34,8 @@ from .models import (
     DEFAULT_DATA_SOURCES,
     DEFAULT_MARKET_STAGE_OVERRIDES,
     DEFAULT_PRICE_TIERS,
+    DEFAULT_STAGES,
+    DEFAULT_UNIQUE_TIERS,
     DROPDOWN_OPTIONS,
     GITHUB_RELEASES_URL,
     GITHUB_REPO_URL,
@@ -46,6 +49,11 @@ from .models import (
 from .pricing import fetch_market_prices
 from .storage import KaKaStorage
 from .tablets import DEFAULT_TABLET_API_BASE, fetch_cn_tablet_market
+from .uniques import (
+    UNIQUE_GROUP_ORDER,
+    aggregate_unique_base_items,
+    fetch_unique_live_quotes,
+)
 from .updater import (
     AppUpdateManager,
     detect_download_dir_presets,
@@ -104,8 +112,23 @@ class KaKaFilterService:
     def get_bootstrap_state(self) -> dict[str, Any]:
         config = self.storage.load_config()
         price_cache = self.storage.load_price_cache()
+        base_catalog = self.storage.load_base_items_catalog()
         if price_cache:
             price_cache = self._annotate_item_classes(price_cache)
+            if not price_cache.get("unique_items"):
+                price_cache["unique_items"] = aggregate_unique_base_items(
+                    base_catalog,
+                    None,
+                    None,
+                    cn_divine_rate=price_cache.get("divine_to_exalted"),
+                    cn_chaos_rate=price_cache.get("chaos_to_exalted"),
+                )
+                price_cache["unique_count"] = len(price_cache["unique_items"])
+        offline_unique_items = (
+            price_cache.get("unique_items")
+            if isinstance(price_cache, dict) and price_cache.get("unique_items")
+            else aggregate_unique_base_items(base_catalog, None, None)
+        )
         available_units = (price_cache or {}).get("available_units") or ["e", "c", "d"]
 
         # Build league dropdown choices from cached discovery + defaults
@@ -147,25 +170,149 @@ class KaKaFilterService:
             "value_tiered_voice_categories": sorted(VALUE_TIERED_VOICE_CATEGORIES),
             "known_item_sounds": KNOWN_ITEM_SOUNDS,
             "default_market_stage_overrides": DEFAULT_MARKET_STAGE_OVERRIDES,
+            "unique_group_order": list(UNIQUE_GROUP_ORDER),
+            "offline_unique_items": offline_unique_items,
+            "explicit_mods_catalog": get_explicit_mod_catalog_payload(),
             "detected_dirs": self.storage.detect_poe2_filter_dirs(),
             "license_text": self.storage.load_license_text(),
         }
 
+    @staticmethod
+    def _clamp_num(val: Any, lo: float, hi: float, default: float = 0.0) -> float:
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            return default
+        if num != num:  # NaN
+            return default
+        return max(lo, min(hi, num))
+
+    @classmethod
+    def _sanitize_config_limits(cls, cfg: dict[str, Any]) -> dict[str, Any]:
+        """Enforce safe string length caps and numeric bounds across all persisted config fields."""
+        if "output_dir" in cfg and cfg["output_dir"] is not None:
+            cfg["output_dir"] = str(cfg["output_dir"]).strip()[:260] or "auto"
+        if "idle_timeout_minutes" in cfg:
+            cfg["idle_timeout_minutes"] = int(round(cls._clamp_num(cfg.get("idle_timeout_minutes"), 0, 1440, 30)))
+        app_upd = cfg.get("app_update")
+        if isinstance(app_upd, dict) and app_upd.get("download_dir") is not None:
+            app_upd["download_dir"] = str(app_upd["download_dir"]).strip()[:260] or "auto"
+
+        for r in cfg.get("rules") or []:
+            if not isinstance(r, dict):
+                continue
+            if "title" in r and r["title"] is not None:
+                r["title"] = re.sub(r"[\r\n]+", " ", str(r["title"])).strip()[:150]
+            if "section" in r and r["section"] is not None:
+                r["section"] = re.sub(r"[\r\n]+", " ", str(r["section"])).strip()[:10] or "未分组"
+            if "note" in r and r["note"] is not None:
+                r["note"] = str(r["note"]).strip()[:300]
+            if r.get("font_size") is not None and str(r.get("font_size")).strip() != "":
+                r["font_size"] = int(round(cls._clamp_num(r.get("font_size"), 0, 100, 36)))
+            if r.get("sound_volume") is not None:
+                r["sound_volume"] = int(round(cls._clamp_num(r.get("sound_volume"), 0, 300, 300)))
+
+        for tiers_key in ("price_tiers", "unique_tiers"):
+            for t in cfg.get(tiers_key) or []:
+                if not isinstance(t, dict):
+                    continue
+                if t.get("name_zh") is not None:
+                    t["name_zh"] = str(t["name_zh"]).strip()[:20]
+                if t.get("name_en") is not None:
+                    t["name_en"] = str(t["name_en"]).strip()[:30]
+                if t.get("min_value") is not None:
+                    t["min_value"] = cls._clamp_num(t.get("min_value"), 0.0, 999999.0, 0.0)
+                if t.get("max_value") is not None and str(t.get("max_value")).strip() != "":
+                    t["max_value"] = cls._clamp_num(t.get("max_value"), 0.0, 999999.0, 0.0)
+                if t.get("font_size") is not None and str(t.get("font_size")).strip() != "":
+                    t["font_size"] = int(round(cls._clamp_num(t.get("font_size"), 0, 100, 40)))
+                if t.get("sound_volume") is not None:
+                    t["sound_volume"] = int(round(cls._clamp_num(t.get("sound_volume"), 0, 300, 300)))
+
+        for st in cfg.get("stages") or []:
+            if not isinstance(st, dict):
+                continue
+            if st.get("name_zh") is not None:
+                st["name_zh"] = str(st["name_zh"]).strip()[:16]
+            if st.get("name_en") is not None:
+                st["name_en"] = str(st["name_en"]).strip()[:24]
+            if st.get("short_label") is not None:
+                st["short_label"] = str(st["short_label"]).strip()[:2]
+            if st.get("description_zh") is not None:
+                st["description_zh"] = str(st["description_zh"]).strip()[:100]
+            if st.get("description_en") is not None:
+                st["description_en"] = str(st["description_en"]).strip()[:120]
+            if st.get("min_price") is not None:
+                st["min_price"] = cls._clamp_num(st.get("min_price"), 0.0, 999999.0, 0.0)
+
+        if isinstance(cfg.get("custom_rule_sections"), list):
+            cfg["custom_rule_sections"] = [
+                re.sub(r"[\r\n]+", " ", str(s)).strip()[:10]
+                for s in cfg["custom_rule_sections"]
+                if str(s or "").strip()
+            ]
+        return cfg
+
     def save_config(self, new_config: dict[str, Any]) -> dict[str, Any]:
         with self._config_lock:
             current = self.storage.load_config()
-            merged = {**current, **new_config}
+            merged = self._sanitize_config_limits({**current, **new_config})
             self.storage.save_config(merged)
             return merged
 
-    def reset_to_defaults(self) -> dict[str, Any]:
+    def reset_to_defaults(self, delete_custom_rules: bool = True) -> dict[str, Any]:
         with self._config_lock:
             current = self.storage.load_config()
             fresh = self.storage.build_default_config()
-            fresh["output_dir"] = current.get("output_dir") or fresh["output_dir"]
-            fresh["language"] = current.get("language") or "zh"
-            if isinstance(current.get("app_update"), dict):
-                fresh["app_update"] = {**fresh["app_update"], **current["app_update"]}
+            if not delete_custom_rules:
+                default_stage_ids = [
+                    str(st["id"]) for st in (fresh.get("stages") or []) if isinstance(st, dict) and st.get("id")
+                ]
+                custom_rules = [
+                    copy.deepcopy(r)
+                    for r in (current.get("rules") or [])
+                    if isinstance(r, dict)
+                    and (str(r.get("id") or "").startswith("rule_custom_") or bool(r.get("is_custom")))
+                ]
+                if custom_rules:
+                    fresh_rules: list[dict[str, Any]] = fresh.get("rules") or []
+                    # Group custom rules by section, preserving relative order inside each section
+                    by_sec: dict[str, list[dict[str, Any]]] = {}
+                    sec_order: list[str] = []
+                    for cr in custom_rules:
+                        cr["is_custom"] = True
+                        sa = cr.get("stage_actions")
+                        if not isinstance(sa, dict):
+                            sa = {}
+                            cr["stage_actions"] = sa
+                        default_act = cr.get("action") or "Show"
+                        for sid in default_stage_ids:
+                            sa.setdefault(sid, default_act)
+                        sec = str(cr.get("section") or "自定义规则").strip() or "自定义规则"
+                        cr["section"] = sec
+                        if sec not in by_sec:
+                            by_sec[sec] = []
+                            sec_order.append(sec)
+                        by_sec[sec].append(cr)
+                    # Insert custom rules into their matching section, or at top for brand-new sections
+                    top_additions: list[dict[str, Any]] = []
+                    for sec in sec_order:
+                        grp = by_sec[sec]
+                        first_idx = next(
+                            (i for i, r in enumerate(fresh_rules) if str(r.get("section") or "").strip() == sec),
+                            -1,
+                        )
+                        if first_idx >= 0:
+                            fresh_rules[first_idx:first_idx] = grp
+                        else:
+                            top_additions.extend(grp)
+                    if top_additions:
+                        fresh_rules = top_additions + fresh_rules
+                    for idx_r, r in enumerate(fresh_rules):
+                        r["order"] = idx_r
+                    fresh["rules"] = fresh_rules
+                if isinstance(current.get("custom_rule_sections"), list):
+                    fresh["custom_rule_sections"] = list(current["custom_rule_sections"])
             self.storage.save_config(fresh)
             return fresh
 
@@ -175,6 +322,116 @@ class KaKaFilterService:
             current["price_tiers"] = copy.deepcopy(DEFAULT_PRICE_TIERS)
             self.storage.save_config(current)
             return current["price_tiers"]
+
+    def reset_unique_tiers_only(self) -> list[dict[str, Any]]:
+        with self._config_lock:
+            current = self.storage.load_config()
+            current["unique_tiers"] = copy.deepcopy(DEFAULT_UNIQUE_TIERS)
+            self.storage.save_config(current)
+            return current["unique_tiers"]
+
+    def reset_section(self, section: str, delete_custom_rules: bool = False) -> dict[str, Any]:
+        """Reset ONLY a single workbench subview ('market'|'tablets'|'uniques'|'rules'|'stages') to defaults."""
+        sec = str(section or "").strip().lower()
+        if sec not in ("market", "tablets", "uniques", "rules", "stages"):
+            raise ValueError(f"不支持的重置分区: {section}")
+
+        with self._config_lock:
+            current = self.storage.load_config()
+            fresh = self.storage.build_default_config()
+
+            if sec == "market":
+                current["item_overrides"] = copy.deepcopy(DEFAULT_MARKET_STAGE_OVERRIDES)
+                def_by_id = {s["id"]: s for s in DEFAULT_STAGES}
+                for st in current.get("stages") or []:
+                    if not isinstance(st, dict):
+                        continue
+                    sid = str(st.get("id") or "")
+                    if sid in def_by_id:
+                        st["min_price"] = def_by_id[sid]["min_price"]
+                        st["min_price_unit"] = def_by_id[sid]["min_price_unit"]
+                        st["hide_below_min"] = def_by_id[sid]["hide_below_min"]
+                # Ensure custom stages also get stage_select defaults cloned cleanly
+                for ov in current["item_overrides"].values():
+                    if not isinstance(ov, dict) or not isinstance(ov.get("stages"), dict):
+                        continue
+                    for st in current.get("stages") or []:
+                        sid = str(st.get("id") or "")
+                        if sid and sid not in ov["stages"]:
+                            src_id = str(st.get("cloned_from") or "endgame")
+                            ov["stages"][sid] = bool(ov["stages"].get(src_id, ov["stages"].get("endgame", True)))
+            elif sec == "tablets":
+                current["tablet_overrides"] = {}
+            elif sec == "uniques":
+                current["unique_overrides"] = {}
+            elif sec == "rules":
+                fresh_rules = copy.deepcopy(fresh.get("rules") or [])
+                active_stages = current.get("stages") or []
+                for r in fresh_rules:
+                    sa = r.setdefault("stage_actions", {})
+                    sc = r.setdefault("stage_conditions", {})
+                    for st in active_stages:
+                        sid = str(st.get("id") or "")
+                        if sid and sid not in sa:
+                            src_id = str(st.get("cloned_from") or "endgame")
+                            sa[sid] = sa.get(src_id, sa.get("endgame", r.get("action", "Show")))
+                            if src_id in sc and sid not in sc:
+                                sc[sid] = copy.deepcopy(sc[src_id])
+                if not delete_custom_rules:
+                    custom_rules = [
+                        copy.deepcopy(r)
+                        for r in (current.get("rules") or [])
+                        if isinstance(r, dict)
+                        and (r.get("is_custom") or str(r.get("id") or "").startswith("rule_custom_"))
+                    ]
+                    if custom_rules:
+                        by_sec: dict[str, list[dict[str, Any]]] = {}
+                        sec_order: list[str] = []
+                        for cr in custom_rules:
+                            cr["is_custom"] = True
+                            sec_name = str(cr.get("section") or "自定义规则").strip() or "自定义规则"
+                            cr["section"] = sec_name
+                            if sec_name not in by_sec:
+                                by_sec[sec_name] = []
+                                sec_order.append(sec_name)
+                            by_sec[sec_name].append(cr)
+                        top_additions: list[dict[str, Any]] = []
+                        for sec_name in sec_order:
+                            grp = by_sec[sec_name]
+                            first_idx = next(
+                                (i for i, r in enumerate(fresh_rules) if str(r.get("section") or "").strip() == sec_name),
+                                -1,
+                            )
+                            if first_idx >= 0:
+                                fresh_rules[first_idx:first_idx] = grp
+                            else:
+                                top_additions.extend(grp)
+                        if top_additions:
+                            fresh_rules = top_additions + fresh_rules
+                for idx_r, r in enumerate(fresh_rules):
+                    r["order"] = idx_r
+                current["rules"] = fresh_rules
+                if delete_custom_rules:
+                    current.pop("custom_rule_sections", None)
+            elif sec == "stages":
+                current["stages"] = copy.deepcopy(DEFAULT_STAGES)
+                valid_ids = {s["id"] for s in DEFAULT_STAGES}
+                for r in current.get("rules") or []:
+                    if not isinstance(r, dict):
+                        continue
+                    sa = r.get("stage_actions")
+                    if isinstance(sa, dict):
+                        for k in list(sa.keys()):
+                            if k not in valid_ids:
+                                sa.pop(k, None)
+                    sc = r.get("stage_conditions")
+                    if isinstance(sc, dict):
+                        for k in list(sc.keys()):
+                            if k not in valid_ids:
+                                sc.pop(k, None)
+
+            self.storage.save_config(current)
+            return current
 
     def reset_rule_by_id(self, rule_id: str) -> dict[str, Any]:
         """Reset ONLY a single rule back to its default template definition (leaving all other rules untouched)."""
@@ -337,11 +594,12 @@ class KaKaFilterService:
                 if isinstance(scr, dict) and tpl_id in scr:
                     scr[new_id] = copy.deepcopy(scr[tpl_id])
 
-            # Clone per-stage checkboxes on stage_select market items
-            for ov in (current.get("item_overrides") or {}).values():
-                if isinstance(ov, dict) and ov.get("mode") == "stage_select":
-                    sm = ov.setdefault("stages", {})
-                    sm[new_id] = bool(sm.get(tpl_id, sm.get("endgame", True)))
+            # Clone per-stage checkboxes on stage_select market items & unique items
+            for ov_key in ("item_overrides", "unique_overrides"):
+                for ov in (current.get(ov_key) or {}).values():
+                    if isinstance(ov, dict) and ov.get("mode") == "stage_select":
+                        sm = ov.setdefault("stages", {})
+                        sm[new_id] = bool(sm.get(tpl_id, sm.get("endgame", True)))
 
             self.storage.save_config(current)
             return {"stage": new_stage, "config": current}
@@ -382,9 +640,10 @@ class KaKaFilterService:
                 if isinstance(scr, dict):
                     scr.pop(sid, None)
 
-            for ov in (current.get("item_overrides") or {}).values():
-                if isinstance(ov, dict) and isinstance(ov.get("stages"), dict):
-                    ov["stages"].pop(sid, None)
+            for ov_key in ("item_overrides", "unique_overrides"):
+                for ov in (current.get(ov_key) or {}).values():
+                    if isinstance(ov, dict) and isinstance(ov.get("stages"), dict):
+                        ov["stages"].pop(sid, None)
 
             self.storage.save_config(current)
             return {"deleted_id": sid, "config": current}
@@ -432,10 +691,11 @@ class KaKaFilterService:
                     for sid in to_delete:
                         scr.pop(sid, None)
 
-            for ov in (current.get("item_overrides") or {}).values():
-                if isinstance(ov, dict) and isinstance(ov.get("stages"), dict):
-                    for sid in to_delete:
-                        ov["stages"].pop(sid, None)
+            for ov_key in ("item_overrides", "unique_overrides"):
+                for ov in (current.get(ov_key) or {}).values():
+                    if isinstance(ov, dict) and isinstance(ov.get("stages"), dict):
+                        for sid in to_delete:
+                            ov["stages"].pop(sid, None)
 
             self.storage.save_config(current)
             return {
@@ -528,6 +788,8 @@ class KaKaFilterService:
         intl_health: dict[str, Any] = {"status": "disabled"}
         cn_static_items: list[dict[str, Any]] = []
         cn_static_health: dict[str, Any] = {"status": "skipped", "catalog_count": 0}
+        unique_quotes: list[dict[str, Any]] = []
+        unique_health: dict[str, Any] = {"status": "fallback_catalog", "source": "catalog_default"}
         base_catalog = self.storage.load_base_items_catalog()
         catalog_cn_lookup = {
             str(x.get("en") or "").strip(): str(x.get("zh") or "").strip()
@@ -538,12 +800,19 @@ class KaKaFilterService:
             and str(x.get("zh") or "").strip() != str(x.get("en") or "").strip()
         }
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             fut_tablets = None
             fut_intl = None
             fut_cn_static = pool.submit(
                 fetch_cn_trade2_exchange_catalog,
                 base_items_catalog=base_catalog,
+            )
+            fut_uniques = pool.submit(
+                fetch_unique_live_quotes,
+                configured_league=intl_league,
+                cn_divine_rate=cn_divine_rate,
+                cn_chaos_rate=cn_chaos_rate,
+                tablet_api_base=tablet_base,
             )
             if enable_whole or enable_affixes:
                 fut_tablets = pool.submit(
@@ -587,6 +856,11 @@ class KaKaFilterService:
             except Exception as exc:
                 cn_static_health = {"status": "error", "error": str(exc), "catalog_count": 0}
 
+            try:
+                unique_quotes, unique_health = fut_uniques.result()
+            except Exception as exc:
+                unique_health = {"status": "error", "error": str(exc), "source": "catalog_default"}
+
         # 3. Merge international fallback strictly without overwriting any CN prices
         if enable_intl and intl_items:
             snapshot, merge_stats = merge_intl_fill_missing_only(snapshot, intl_items)
@@ -605,6 +879,18 @@ class KaKaFilterService:
 
         source_health["intl_fallback"] = intl_health
         source_health["cn_trade2_static"] = cn_static_health
+
+        unique_items = aggregate_unique_base_items(
+            base_catalog,
+            unique_quotes,
+            prev_unique_items=(prev_cache or {}).get("unique_items"),
+            cn_divine_rate=cn_divine_rate,
+            cn_chaos_rate=cn_chaos_rate,
+        )
+        unique_health = {**unique_health, "base_count": len(unique_items)}
+        source_health["uniques"] = unique_health
+        snapshot["unique_items"] = unique_items
+        snapshot["unique_count"] = len(unique_items)
 
         snapshot["tablets"] = {
             "fetched_at_iso": tablets_data.get("fetched_at_iso", ""),
@@ -675,6 +961,16 @@ class KaKaFilterService:
         snapshot = self.storage.load_price_cache()
         if snapshot:
             snapshot = self._annotate_item_classes(snapshot)
+            if not snapshot.get("unique_items"):
+                base_catalog = self.storage.load_base_items_catalog()
+                snapshot["unique_items"] = aggregate_unique_base_items(
+                    base_catalog,
+                    None,
+                    None,
+                    cn_divine_rate=snapshot.get("divine_to_exalted"),
+                    cn_chaos_rate=snapshot.get("chaos_to_exalted"),
+                )
+                snapshot["unique_count"] = len(snapshot["unique_items"])
         resolved_out = self.storage.resolve_output_dir(config.get("output_dir"))
         gen_result = generate_all_filters(
             config,
@@ -711,6 +1007,16 @@ class KaKaFilterService:
         snapshot = self.storage.load_price_cache()
         if snapshot:
             snapshot = self._annotate_item_classes(snapshot)
+            if not snapshot.get("unique_items"):
+                base_catalog = self.storage.load_base_items_catalog()
+                snapshot["unique_items"] = aggregate_unique_base_items(
+                    base_catalog,
+                    None,
+                    None,
+                    cn_divine_rate=snapshot.get("divine_to_exalted"),
+                    cn_chaos_rate=snapshot.get("chaos_to_exalted"),
+                )
+                snapshot["unique_count"] = len(snapshot["unique_items"])
         stage = next((s for s in config.get("stages", []) if s["id"] == stage_id), None)
         if stage is None:
             raise ValueError(f"未找到阶段: {stage_id}")
